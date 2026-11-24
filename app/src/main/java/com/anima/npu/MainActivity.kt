@@ -588,6 +588,8 @@ fun Create(
     val anima = s.model == "anima"
     // the Small Qwen download reads prompts with the 2B and cannot edit pictures
     val qwenSmall = qwen && remember(installed) { ModelStore.QWEN.installed(ctx) == "small" }
+    // the graphics-chip Qwen only draws from text: its download has no picture encoder or picture-reading reader
+    val qwenGpu = qwen && !qwenSmall && remember(installed) { GpuEngine.useForQwen(ctx) }
     val read = { uri: Uri -> runCatching { ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) } }.getOrNull() }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) scope.launch(Dispatchers.IO) {
@@ -658,7 +660,7 @@ fun Create(
         PaperCard(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (wan) "How the picture moves" else if (fibo || s.model !in TEXT_ONLY && !qwenSmall && s.edit != null) "What to change" else "Prompt",
+                    Text(if (wan) "How the picture moves" else if (fibo || takesPicture(s.model, !qwenSmall && !qwenGpu) && s.edit != null) "What to change" else "Prompt",
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     modelPicker()
                 }
@@ -666,8 +668,9 @@ fun Create(
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, lineHeight = 26.sp, color = p.text, fontFamily = PaperFont),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(p.accent))
                 if (qwenSmall) Note("Editing pictures needs the Standard Qwen download (Model: Change).")
+                if (qwenGpu) Note("Qwen on the graphics chip draws from text only: editing pictures needs the AI-chip version.")
                 if (fiboNeedsPicture) Note(if (wan) "Choose the picture to bring to life below." else "Fibo only edits: choose a picture to edit below.")
-                if (s.model !in TEXT_ONLY && !qwenSmall) {   // Anima, MOSS and Krea only draw new pictures
+                if (s.model !in TEXT_ONLY && !qwenSmall && !qwenGpu) {   // Anima, MOSS and Krea only draw new pictures
                     Note(if (wan) "Picture to animate: it becomes the first frame" else if (fibo) "Picture to edit: Fibo changes it as you describe"
                         else "Picture to edit (optional): ${if (klein) "Klein" else "Qwen"} changes it as you describe")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -3,6 +3,7 @@ package com.anima.npu
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** Every picture model the app lets people download must be usable on the Create page (Krea was not, 2026-11-24). */
@@ -44,5 +45,13 @@ class CreateModelsTest {
             val j = Job("j", 1, id, "qwen", "p", 1, 8, 0, 0, 1f, 0.5f, null, "create")
             assertNotEquals("$id shows as Anima in the queue", "Anima", modelName(j))
         }
+    }
+
+    // a picture chosen for Klein stayed attached, hidden, after switching to Krea: the job then failed
+    @Test fun onlyModelsThatEditGetThePicture() {
+        for (m in listOf("klein", "fibo", "wan")) assertTrue(m, takesPicture(m, qwenEdits = false))
+        assertTrue(takesPicture("qwen", qwenEdits = true))
+        assertFalse(takesPicture("qwen", qwenEdits = false))
+        for (m in TEXT_ONLY) assertFalse(m, takesPicture(m, qwenEdits = true))
     }
 }

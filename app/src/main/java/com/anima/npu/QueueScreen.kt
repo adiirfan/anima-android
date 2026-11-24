@@ -53,7 +53,9 @@ import java.util.UUID
 /** Adds what the Create screen shows to the queue (the guide or edit picture saved beside the queue file). */
 fun enqueueFromCreate(ctx: Context, s: CreateState): Job {
     val id = UUID.randomUUID().toString().take(12)
-    val pic = if (s.model == "anima") s.guide else s.edit
+    // a picture chosen for another model is not sent to one that cannot use it (the job would fail)
+    val qwenEdits = ModelStore.QWEN.installed(ctx) != "small" && !GpuEngine.useForQwen(ctx)
+    val pic = if (s.model == "anima") s.guide else s.edit?.takeIf { takesPicture(s.model, qwenEdits) }
     val src = pic?.let { b ->
         val name = "$id-src.png"
         File(Queue.dir(ctx), name).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }

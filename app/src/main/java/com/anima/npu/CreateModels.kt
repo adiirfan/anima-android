@@ -24,3 +24,8 @@ val NEEDS_PICTURE = setOf("fibo", "wan")
 
 /** Models that draw from words only: no picture-to-edit row. */
 val TEXT_ONLY = setOf("anima", "krea", "moss")
+
+/** Whether [model] uses the picture chosen to edit (Anima's guide picture is separate). [qwenEdits]: the installed Qwen
+ *  can edit (not the small download, not the graphics-chip version). */
+fun takesPicture(model: String, qwenEdits: Boolean) =
+    model in NEEDS_PICTURE || model == "klein" || (model == "qwen" && qwenEdits)
