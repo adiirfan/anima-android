@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -103,7 +104,7 @@ internal fun HoloSectionLabel(text: String, modifier: Modifier, trailing: (@Comp
 /** A grey choice button; the chosen one has the glowing bar under its label. Used for Pill and Segmented. */
 @Composable
 internal fun HoloChoice(text: String, selected: Boolean, enabled: Boolean, modifier: Modifier, tab: Boolean = false,
-                        choice: Boolean = true, onClick: () -> Unit) {
+                        choice: Boolean = true, side: Dp = 12.dp, onClick: () -> Unit) {
     val p = LocalPaper.current
     Surface(
         onClick = onClick, enabled = enabled, shape = HoloShape, color = p.button, contentColor = p.text,
@@ -111,7 +112,7 @@ internal fun HoloChoice(text: String, selected: Boolean, enabled: Boolean, modif
         modifier = modifier.heightIn(min = 44.dp).semantics { this.selected = selected; if (tab) role = Role.Tab },
     ) {
         Column(
-            Modifier.width(IntrinsicSize.Max).padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.width(IntrinsicSize.Max).padding(horizontal = side, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
         ) {
             Text(text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -126,7 +127,7 @@ internal fun HoloChoice(text: String, selected: Boolean, enabled: Boolean, modif
 internal fun HoloSegmented(options: List<String>, selected: Int, modifier: Modifier, onSelect: (Int) -> Unit) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         options.forEachIndexed { i, label ->
-            HoloChoice(label, i == selected, true, Modifier.weight(1f), tab = true) { onSelect(i) }
+            HoloChoice(label, i == selected, true, Modifier.weight(1f), tab = true, side = 4.dp) { onSelect(i) }
         }
     }
 }

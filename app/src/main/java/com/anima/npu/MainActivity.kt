@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.border
@@ -553,10 +554,14 @@ class MainActivity : ComponentActivity() {
                         header = { Spacer(Modifier.height(10.dp)); AppMark(); Spacer(Modifier.height(10.dp)) }) {
                         @Composable fun rail(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean,
                                              badge: Int = 0, onClick: () -> Unit) =
-                            NavigationRailItem(selected = selected, onClick = onClick, modifier = Modifier.testTag("nav-$label"),
+                            NavigationRailItem(selected = selected, onClick = onClick, modifier = Modifier.testTag("nav-$label")
+                                .then(if (paper.holo && selected) Modifier.drawBehind {
+                                    drawRect(paper.button)
+                                    drawRect(paper.glow, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height))
+                                } else Modifier),
                                 label = { Text(label, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
                                 icon = { if (badge > 0) BadgedBox(badge = { CountBadge(badge) }) { Icon(icon, label) } else Icon(icon, label) },
-                                colors = NavigationRailItemDefaults.colors(indicatorColor = paper.soft,
+                                colors = NavigationRailItemDefaults.colors(indicatorColor = if (paper.holo) Color.Transparent else paper.soft,
                                     selectedIconColor = paper.softText, unselectedIconColor = paper.muted,
                                     selectedTextColor = paper.text, unselectedTextColor = paper.muted))
                         Spacer(Modifier.height(8.dp))

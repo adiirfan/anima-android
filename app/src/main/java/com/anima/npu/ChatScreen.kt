@@ -313,7 +313,8 @@ private fun TopBar(title: String, subtitle: String, leading: (@Composable () -> 
         }
         // buttons on the Holo bar take the bar's dark greys in light and dark alike
         if (actions != null) CompositionLocalProvider(LocalPaper provides
-            if (p.holo) p.copy(button = Color(0xFF3A3A3A), buttonEdge = Color(0xFF4A4A4A), text = p.onBar, muted = Color(0xFFBEBEBE)) else p) {
+            if (p.holo) p.copy(button = Color(0xFF3A3A3A), buttonEdge = Color(0xFF4A4A4A), soft = Color(0xFF3A3A3A), softText = p.glow,
+                text = p.onBar, muted = Color(0xFFBEBEBE)) else p) {
             Row(verticalAlignment = Alignment.CenterVertically) { actions() }
         }
     }
@@ -555,7 +556,11 @@ private fun ChatList(chat: ChatController, current: String?, onOpen: (String?) -
     val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Holo: the list's heading is part of the dark bar, so the bar runs the full width beside the chat
+        if (LocalPaper.current.holo) BackBar("Chats", onBack) {
+            IconButton(onClick = { onOpen(null) }, enabled = !chat.busy()) { Icon(AppIcons.Add, "New chat") }
+        }
+        else Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack) { Icon(AppIcons.Back, "Back") }
             else Spacer(Modifier.width(16.dp))
             Text("Chats", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)

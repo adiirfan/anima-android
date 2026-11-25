@@ -2,6 +2,12 @@ package com.anima.npu
 
 import android.app.Activity
 import android.graphics.drawable.ColorDrawable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -165,7 +171,15 @@ fun PaperTheme(black: Boolean, style: AppStyle = AppStyle.PAPER, content: @Compo
     CompositionLocalProvider(LocalPaper provides p) {
         MaterialTheme(colorScheme = paperScheme(p, black), typography = paperTypography(p.holo),
             shapes = if (p.holo) HoloShapes else PaperShapes) {
-            Surface(Modifier.fillMaxSize(), color = p.background, contentColor = p.text) { content() }
+            Surface(Modifier.fillMaxSize(), color = p.background, contentColor = p.text) {
+                // the same Box for both styles, so switching style keeps every page's state
+                Box(Modifier.fillMaxSize()) {
+                    content()
+                    // Holo: the strip with the clock continues the dark top bar. Older Androids colour it themselves
+                    // (statusBarColor above) and report no height here; from Android 15 the page draws behind it.
+                    if (p.holo) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(p.bar))
+                }
+            }
         }
     }
 }
