@@ -59,6 +59,9 @@ object GpuEngine {
     fun engineChoice(ctx: Context): Int = ctx.getSharedPreferences("anima", Context.MODE_PRIVATE).getInt("graphicsEngine", 0)
     fun setEngineChoice(ctx: Context, v: Int) = ctx.getSharedPreferences("anima", Context.MODE_PRIVATE).edit().putInt("graphicsEngine", v).apply()
     private const val VKLIB = "libvkugpu.so"
+    /** How many drawings Vulkan gave up on and OpenCL drew instead since the app started, and why the last did (for the release check). */
+    @Volatile var vulkanFallbacks = 0
+    @Volatile var lastFallback: String? = null
     /** The models the Vulkan engine can draw, for the Settings text. */
     const val VULKAN_MODELS = "Anima, Klein, Krea, Qwen-Image, Fibo, MOSS and Wan"
     /**
@@ -90,6 +93,7 @@ object GpuEngine {
                 return
             } catch (e: Exception) {   // skipped, or a driver that refuses or loses the chip mid-picture: OpenCL draws it
                 Log.w(TAG, "Vulkan engine not used, drawing with OpenCL: ${e.message}")
+                lastFallback = e.message; vulkanFallbacks++
                 restart()
             }
         }

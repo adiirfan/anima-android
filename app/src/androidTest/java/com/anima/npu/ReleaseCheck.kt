@@ -245,6 +245,8 @@ class ReleaseCheck {
     private fun newJobs() = Queue.store.all().filter { it.id !in jobsBefore }
 
     /** Waits for the next job of [model] added after [before] to finish, and checks it really made a picture. */
+    private var fallbacksSeen = GpuEngine.vulkanFallbacks
+
     private fun waitForJob(model: String, before: Set<String>, minutes: Int): Job {
         val t0 = System.currentTimeMillis()
         // the graphics chip is far slower than the AI chip (Fibo took 17 min for 10 steps on the Fold)
@@ -259,6 +261,11 @@ class ReleaseCheck {
         assertEquals("$model: ${job!!.error}", JobState.DONE, job.state)
         val uri = Uri.parse(job.resultUri ?: error("$model: done without a picture"))
         checkNotBlank(model, uri)
+        // Vulkan chosen in Settings: a drawing OpenCL finished after Vulkan gave up is a fault, even though a picture came out
+        val fell = GpuEngine.vulkanFallbacks != fallbacksSeen
+        fallbacksSeen = GpuEngine.vulkanFallbacks
+        if (fell && GpuEngine.engineChoice(ctx) == 2 && GpuEngine.usesGpu(ctx, model))
+            fail("$model: Vulkan gave up and OpenCL drew it (${job.ms / 1000} s): ${GpuEngine.lastFallback?.takeLast(200)}")
         log("$model: done in ${job.ms / 1000} s")
         return job
     }
