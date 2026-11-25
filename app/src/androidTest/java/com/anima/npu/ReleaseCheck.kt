@@ -476,9 +476,11 @@ class ReleaseCheck {
         for ((k, c) in menu.withIndex()) {
             val spec = LoraModels.byId(c.id) ?: continue
             if (!installed(c.id)) continue
-            if (!GpuEngine.usesGpu(ctx, c.id)) {
+            // on the AI chip LoRAs need the graphics chip, except Anima with a download that has LoRA slots
+            if (!GpuEngine.usesGpu(ctx, c.id) && !Loras.npuReady(ctx, c.id)) {
                 pickModel(c.name)
-                scrollTo(By.textStartsWith("LoRAs need ${spec.title} on the graphics chip"), "the note that LoRAs need the graphics chip")
+                if (c.id == "anima") scrollTo(By.textStartsWith("LoRAs on the AI chip need the newest Anima download"), "the note that Anima needs its newest download")
+                else scrollTo(By.textStartsWith("LoRAs need ${spec.title} on the graphics chip"), "the note that LoRAs need the graphics chip")
                 log("${c.name} is on the AI chip here: the LoRA note is shown"); continue
             }
             val pic = if (c.id in NEEDS_PICTURE) picture() ?: continue else null
