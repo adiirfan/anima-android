@@ -247,7 +247,8 @@ class ReleaseCheck {
     /** Waits for the next job of [model] added after [before] to finish, and checks it really made a picture. */
     private fun waitForJob(model: String, before: Set<String>, minutes: Int): Job {
         val t0 = System.currentTimeMillis()
-        val limit = minutes * 60_000L
+        // the graphics chip is far slower than the AI chip (Fibo took 17 min for 10 steps on the Fold)
+        val limit = (if (GpuEngine.usesGpu(ctx, model)) minutes * 3 else minutes) * 60_000L
         var job: Job? = null
         while (System.currentTimeMillis() - t0 < limit) {
             job = Queue.store.all().firstOrNull { it.id !in before && it.model == model }
@@ -401,7 +402,7 @@ class ReleaseCheck {
         val pic = picture() ?: return
         for (c in menu) {
             if (!installed(c.id)) continue
-            val edits = c.id in NEEDS_PICTURE || c.id == "klein" || (c.id == "qwen" && ModelStore.QWEN.installed(ctx) != "small")
+            val edits = c.id in NEEDS_PICTURE || c.id == "klein" || (c.id == "qwen" && ModelStore.QWEN.installed(ctx) != "small" && !GpuEngine.useForQwen(ctx))
             if (!edits) continue
             log("changing a picture with ${c.name}")
             pickModel(c.name)
