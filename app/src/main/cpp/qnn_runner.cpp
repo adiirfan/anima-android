@@ -318,13 +318,16 @@ bool QnnGraph::load(const std::string& path, std::string* err, bool group, Qnn_C
         return false;
     }
     auto bytes = [](const IoInfo& i) { return i.count * (i.type == QNN_DATATYPE_FLOAT_16 ? 2 : 4); };
-    for (auto& i : in_) inBuf_.emplace_back(bytes(i));
+    // the LoRA slots ("la", "lb") come ready from the caller (setFixedFp16): no buffer of their own
+    for (auto& i : in_) inBuf_.emplace_back(i.name == "la" || i.name == "lb" ? 0 : bytes(i));
     for (auto& o : out_) outBuf_.emplace_back(bytes(o));
     LOGI("loaded %s (graph %s, %u in, %u out)", path.c_str(), graphName.c_str(), nIn, nOut);
     return true;
 }
 
 void QnnGraph::release() {
+    for (auto& s : shared_) { Qnn_MemHandle_t h = s.second.second; QnnBackend::get().qnn().memDeRegister(&h, 1); }
+    shared_.clear();
     if (ctx_) QnnBackend::get().qnn().contextFree(ctx_, nullptr);
     ctx_ = nullptr;
     if (map_) munmap(map_, mapSize_);
@@ -332,13 +335,21 @@ void QnnGraph::release() {
     mapSize_ = 0;
     graph_ = nullptr;
     inT_.clear(); outT_.clear(); in_.clear(); out_.clear();
-    inBuf_.clear(); outBuf_.clear(); dimStore_.clear(); nameStore_.clear();
+    inBuf_.clear(); outBuf_.clear(); dimStore_.clear(); nameStore_.clear(); fixed_.clear();
 }
 
 bool QnnGraph::run(const std::vector<const float*>& in, const std::vector<float*>& out, std::string* err) {
     if (!graph_) { *err = "graph not loaded"; return false; }
     if (in.size() != in_.size() || out.size() != out_.size()) { *err = "wrong number of inputs/outputs"; return false; }
     for (size_t i = 0; i < in_.size(); i++) {
+        if (shared_.count(i)) continue;   // registered shared buffer: the chip reads it in place
+        auto fx = fixed_.find(i);
+        if (fx != fixed_.end()) {
+            if (in_[i].type != QNN_DATATYPE_FLOAT_16) { *err = "input " + in_[i].name + " is not fp16"; return false; }
+            QNN_TENSOR_SET_CLIENT_BUF(inT_[i], (Qnn_ClientBuffer_t{const_cast<uint16_t*>(fx->second), (uint32_t)(in_[i].count * 2)}));
+            continue;
+        }
+        if (inBuf_[i].empty()) { *err = "input " + in_[i].name + " was not handed over"; return false; }
         if (in_[i].type == QNN_DATATYPE_FLOAT_16) {
             auto* h = reinterpret_cast<_Float16*>(inBuf_[i].data());
             for (size_t k = 0; k < in_[i].count; k++) h[k] = (_Float16)in[i][k];
@@ -365,6 +376,38 @@ bool QnnGraph::run(const std::vector<const float*>& in, const std::vector<float*
         }
     }
     return true;
+}
+
+void QnnGraph::setFixedFp16(const std::string& name, const uint16_t* data) {
+    for (size_t i = 0; i < in_.size(); i++)
+        if (in_[i].name == name) { if (data) fixed_[i] = data; else fixed_.erase(i); }
+}
+
+bool QnnGraph::bindShared(const std::string& name, int fd, std::string* err) {
+    for (size_t i = 0; i < in_.size(); i++) {
+        if (in_[i].name != name) continue;
+        auto it = shared_.find(i);
+        if (it != shared_.end() && it->second.first == fd) return true;
+        if (it != shared_.end()) { Qnn_MemHandle_t h = it->second.second; QnnBackend::get().qnn().memDeRegister(&h, 1); shared_.erase(it); }
+        Qnn_Tensor_t& t = inT_[i];
+        Qnn_MemDescriptor_t d = {{QNN_TENSOR_GET_RANK(t), QNN_TENSOR_GET_DIMENSIONS(t), nullptr},
+                                 QNN_TENSOR_GET_DATA_TYPE(t), QNN_MEM_TYPE_ION, {{-1}}};
+        d.ionInfo.fd = fd;
+        Qnn_MemHandle_t h = nullptr;
+        if (QnnBackend::get().qnn().memRegister(ctx_, &d, 1, &h) != QNN_SUCCESS) { *err = "memRegister failed for " + name; return false; }
+        QNN_TENSOR_SET_MEM_TYPE(t, QNN_TENSORMEMTYPE_MEMHANDLE);
+        QNN_TENSOR_SET_MEM_HANDLE(t, h);
+        shared_[i] = {fd, h};
+        fixed_.erase(i);
+        return true;
+    }
+    *err = "no input " + name;
+    return false;
+}
+
+bool QnnGraph::hasInput(const std::string& name) const {
+    for (auto& i : in_) if (i.name == name) return true;
+    return false;
 }
 
 std::string QnnGraph::describe() const {

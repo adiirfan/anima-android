@@ -328,4 +328,97 @@ object Lora {
         }
         return la to lb
     }
+    /**
+     * The LoRA slots of an Anima AI-chip download, from the lora_slots.json beside its pieces ([rank] of the slots,
+     * [cuts]: the blocks each piece holds, [s]: the build's residual scale), or null when the download has none.
+     */
+    class NpuSlots(val rank: Int, val cuts: List<Int>, val s: Double)
+
+    fun npuSlots(dir: File): NpuSlots? {
+        val f = File(dir, "lora_slots.json")
+        if (!f.isFile) return null
+        return try {
+            val o = JSONObject(f.readText())
+            val c = o.getJSONArray("cuts")
+            NpuSlots(o.getInt("rank"), List(c.length()) { c.getInt(it) }, o.optDouble("s", 256.0))
+        } catch (e: Exception) { null }
+    }
+
+    /** A float as fp16 bits (round to nearest even), as the AI chip takes the slots. */
+    fun half(v: Float): Short {
+        val b = java.lang.Float.floatToRawIntBits(v)
+        val sign = (b ushr 16) and 0x8000
+        val exp = (b ushr 23) and 0xff
+        var man = b and 0x7fffff
+        if (exp == 0xff) return (sign or 0x7c00 or (if (man != 0) 0x200 else 0)).toShort()
+        val e = exp - 127 + 15
+        if (e >= 0x1f) return (sign or 0x7c00).toShort()
+        if (e <= 0) {
+            if (e < -10) return sign.toShort()
+            man = man or 0x800000
+            val shift = 14 - e
+            var h = man ushr shift
+            val rem = man and ((1 shl shift) - 1); val halfway = 1 shl (shift - 1)
+            if (rem > halfway || (rem == halfway && (h and 1) != 0)) h++
+            return (sign or h).toShort()
+        }
+        var h = (e shl 10) or (man ushr 13)
+        val rem = man and 0x1fff
+        if (rem > 0x1000 || (rem == 0x1000 && (h and 1) != 0)) h++
+        return (sign or h).toShort()
+    }
+
+    /**
+     * Anima's LoRA slots for every AI-chip piece, ready for Engine.setLoras: [A0, B0, A1, B1, ...] as fp16 direct
+     * buffers laid out as [packSlots] does. Several LoRAs sit side by side in the rank (each layer's ranks add up);
+     * more than the slots hold is refused. Strength 0 is left out.
+     */
+    fun packNpu(set: List<Pair<Found, Double>>, slots: NpuSlots): Array<ByteBuffer> {
+        val used = set.filter { it.second != 0.0 }
+        val rank = slots.rank
+        val layers = LoraModels.ANIMA.layers
+        // each (block, layer)'s ranks together
+        val sum = HashMap<Long, Int>()
+        for ((f, _) in used) for (l in f.layers) {
+            val key = l.block * 64L + layers.indexOf(l.spec)
+            sum[key] = (sum[key] ?: 0) + l.rank
+        }
+        sum.values.maxOrNull()?.let { if (it > rank) throw IllegalArgumentException(
+            (if (used.size > 1) "These LoRAs together have" else "This LoRA has") +
+            " rank $it, and Anima on the AI chip takes at most $rank. Use fewer LoRAs, or draw Anima on the graphics chip.") }
+        val out = ArrayList<ByteBuffer>()
+        val start = HashMap<Long, Int>()
+        val rafs = used.map { RandomAccessFile(it.first.file, "r") }
+        try {
+            for ((lo, hi) in slots.cuts.zipWithNext()) {
+                val nb = hi - lo
+                val cols = nb * SLOT_COLS
+                val a = ShortArray(nb * SLOT_ROWS * rank); val b = ShortArray(rank * cols)
+                used.forEachIndexed { i, (found, strength) ->
+                    for (l in found.layers) {
+                        if (l.block < lo || l.block >= hi) continue
+                        val j = l.block - lo
+                        val at = layers.indexOf(l.spec)
+                        val key = l.block * 64L + at
+                        val r0 = start[key] ?: 0
+                        start[key] = r0 + l.rank
+                        val ra = j * SLOT_ROWS + layers.take(at).sumOf { it.inputs }
+                        val cb = j * SLOT_COLS + layers.take(at).sumOf { it.outputs }
+                        val sp = l.spec
+                        val down = floats(rafs[i], found.dataStart, l.down)   // (r, in)
+                        val up = floats(rafs[i], found.dataStart, l.up)       // (out, r)
+                        val scale = (l.alpha / l.rank * strength / (if (l.name in TO_RESIDUAL) slots.s else 1.0)).toFloat()
+                        for (r in 0 until l.rank) {
+                            for (k in 0 until sp.inputs) a[(ra + k) * rank + r0 + r] = half(down[r * sp.inputs + k])
+                            val row = (r0 + r) * cols + cb
+                            for (o in 0 until sp.outputs) b[row + o] = half(up[o * l.rank + r] * scale)
+                        }
+                    }
+                }
+                for (arr in listOf(a, b)) out += ByteBuffer.allocateDirect(arr.size * 2).order(ByteOrder.nativeOrder())
+                    .also { it.asShortBuffer().put(arr) }
+            }
+        } finally { rafs.forEach { it.close() } }
+        return out.toTypedArray()
+    }
 }

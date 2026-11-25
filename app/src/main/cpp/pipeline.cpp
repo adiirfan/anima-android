@@ -3,6 +3,7 @@
 #include <android/log.h>
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "anima", __VA_ARGS__)
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -43,6 +44,22 @@ inline float h2f(uint16_t h) {
     return (float)v;
 }
 
+// Shared memory the neural unit reads in place (libcdsprpc's rpcmem), for the LoRA slots.
+struct RpcLib {
+    void* (*alloc)(int, uint32_t, int) = nullptr;
+    void (*free)(void*) = nullptr;
+    int (*toFd)(void*) = nullptr;
+    bool open() {
+        if (alloc) return true;
+        void* l = dlopen("libcdsprpc.so", RTLD_NOW | RTLD_LOCAL);
+        if (!l) return false;
+        alloc = (void* (*)(int, uint32_t, int))dlsym(l, "rpcmem_alloc");
+        free = (void (*)(void*))dlsym(l, "rpcmem_free");
+        toFd = (int (*)(void*))dlsym(l, "rpcmem_to_fd");
+        return alloc && free && toFd;
+    }
+} g_rpcLib;
+
 // Feed inputs/outputs by name: the graph's own order is whatever the converter chose.
 bool runNamed(QnnGraph& g, const std::map<std::string, const float*>& in, const std::map<std::string, float*>& out,
               std::string* err) {
@@ -50,6 +67,7 @@ bool runNamed(QnnGraph& g, const std::map<std::string, const float*>& in, const 
     std::vector<float*> op;
     for (auto& i : g.inputs()) {
         auto it = in.find(i.name);
+        if (it == in.end() && (i.name == "la" || i.name == "lb")) { ip.push_back(nullptr); continue; }  // set in place
         if (it == in.end()) { *err = "piece needs unknown input " + i.name; return false; }
         ip.push_back(it->second);
     }
@@ -161,8 +179,8 @@ bool Pipeline::init(const std::string& modelDir, const std::string& libDir, std:
 // Picks each file's graph for this size and sizes the shared scratch buffer for it. The decoder and the four
 // drawing pieces run one after another, so they share one scratch buffer sized for the largest of them
 // (saves ~0.2 GB over one buffer each); bigger pictures need a bigger one, so changing size reloads them all.
-bool Pipeline::useSize(int w, int h, std::string* err) {
-    if (w == w_ && h == h_) return true;
+bool Pipeline::useSize(int w, int h, bool lora, std::string* err) {
+    if (w == w_ && h == h_ && lora == lora_) return true;
     std::string key = std::to_string(w) + "x" + std::to_string(h);
     if (std::find(sizes_.begin(), sizes_.end(), key) == sizes_.end()) { *err = "this model has no " + key + " size"; return false; }
     auto pick = [&](const std::string& file, std::string* g) {
@@ -172,15 +190,23 @@ bool Pipeline::useSize(int w, int h, std::string* err) {
         *err = file + " has no " + key + " size";
         return false;
     };
+    if (lora) {  // the drawing pieces' LoRA graph for this size (same weights, two more inputs)
+        std::vector<std::string> names = QnnGraph::graphNames(dir_ + "/part0.bin");
+        if (std::find(names.begin(), names.end(), "l" + key) == names.end()) {
+            *err = "This Anima download has no room for LoRAs on the AI chip. Update Anima on the models page, or draw it on the graphics chip.";
+            return false;
+        }
+    }
     release();
     if (!pick("part0.bin", &partG_) || !pick("dec.bin", &decG_)) return false;
+    if (lora) partG_ = "l" + key;
     if (guideFile_ && !pick("guide.bin", &guideG_)) return false;
     // Sized for the largest size in the files, not just this one: with a smaller buffer the decoder's context
     // would not load at 512 (contextCreateFromBinary failed) although only its 512 graph is enabled.
     groupSpill_ = QnnGraph::spillSize(dir_ + "/dec.bin");
     for (int k = 0; k < 4; k++)
         groupSpill_ = std::max(groupSpill_, QnnGraph::spillSize(dir_ + "/part" + std::to_string(k) + ".bin"));
-    w_ = w; h_ = h;
+    w_ = w; h_ = h; lora_ = lora;
     return true;
 }
 
@@ -270,12 +296,42 @@ void Pipeline::release() {
     text_.release();
     for (auto& p : part_) p.release();
     dec_.release();  // last: it anchors the scratch group
+    freeLoraBufs();  // after the pieces that had them registered
+}
+
+void Pipeline::freeLoraBufs() {
+    for (auto& b : loraBuf_) { if (b.p) g_rpcLib.free(b.p); b = Shared(); }
+}
+
+// Copies the request's slots into the shared buffers (same sizes as last time: the same buffers, still registered).
+// False when shared memory is not available; the slots are then handed over at every run instead.
+bool Pipeline::fillLoraBufs(const GenRequest& req) {
+    if (!g_rpcLib.open()) return false;
+    for (int i = 0; i < 8; i++) {
+        const GenRequest::Fp16& v = i % 2 == 0 ? req.loraA[i / 2] : req.loraB[i / 2];
+        Shared& b = loraBuf_[i];
+        size_t bytes = v.n * 2;
+        if (b.p && b.bytes != bytes) {
+            for (auto& p : part_) p.release();   // they may have the old buffer registered
+            g_rpcLib.free(b.p); b = Shared();
+        }
+        if (!b.p) {
+            b.p = g_rpcLib.alloc(25, 1, (int)bytes);   // 25: the system heap, as the other models use
+            if (!b.p) { freeLoraBufs(); return false; }
+            b.bytes = bytes; b.fd = g_rpcLib.toFd(b.p);
+        }
+        memcpy(b.p, v.p, bytes);
+    }
+    return true;
 }
 
 GenResult Pipeline::generate(const GenRequest& req, const std::function<void(int, int)>& progress) {
     GenResult res;
     std::string& err = res.error;
-    if (!useSize(req.width, req.height, &err)) return res;
+    const bool withLora = !req.loraA.empty();
+    if (withLora && (req.loraA.size() != 4 || req.loraB.size() != 4)) { err = "LoRA slots for every drawing piece are needed"; return res; }
+    if (!useSize(req.width, req.height, withLora, &err)) return res;
+    const bool shared = withLora && fillLoraBufs(req);
     const int W = w_, Hh = h_, hp = Hh / 16, wp = W / 16, L = hp * wp;
     // Strict stages for the 2-3 GB memory goal: drawing pieces out, prompt reader in and out, drawing back in.
     if (mode_ != 0) {
@@ -323,19 +379,30 @@ GenResult Pipeline::generate(const GenRequest& req, const std::function<void(int
         st[0] = !req.guide.empty() && s >= cut - 1e-6f ? req.guideStrength : 0.f;
         // In the low memory modes the pieces past resident() are loaded just for their turn and freed again.
         auto done = [&](int k) { if (k >= resident()) part_[k].release(); };
-        if (!loadPart(0, &err)) return false;
+        auto slots = [&](int k) {
+            if (!withLora) return true;
+            for (auto& i : part_[k].inputs()) {
+                const GenRequest::Fp16* v = i.name == "la" ? &req.loraA[k] : i.name == "lb" ? &req.loraB[k] : nullptr;
+                if (!v) continue;
+                if (!v->p || v->n != i.count) { err = "LoRA slots of piece " + std::to_string(k) + " have the wrong size"; return false; }
+                if (shared) { if (!part_[k].bindShared(i.name, loraBuf_[2 * k + (i.name == "lb")].fd, &err)) return false; }
+                else part_[k].setFixedFp16(i.name, v->p);
+            }
+            return true;
+        };
+        if (!loadPart(0, &err) || !slots(0)) return false;
         if (!runNamed(part_[0], {{"x", x.data()}, {"emb", emb.data()}, {"ctx", ctx.data()}, {"cemb", cemb.data()}, {"st", st.data()}},
                       {{"x_out", h.data()}, {"emb_out", embN.data()}, {"lora_out", lora.data()}}, &err)) return false;
         done(0);
         for (int k = 1; k <= 2; k++) {
-            if (!loadPart(k, &err)) return false;
+            if (!loadPart(k, &err) || !slots(k)) return false;
             if (!runNamed(part_[k], {{"x", h.data()}, {"emb", embN.data()}, {"lora", lora.data()}, {"ctx", ctx.data()},
                                      {"cemb", cemb.data()}, {"st", st.data()}},
                           {{"x_out", h2.data()}}, &err)) return false;
             done(k);
             std::swap(h, h2);
         }
-        if (!loadPart(3, &err)) return false;
+        if (!loadPart(3, &err) || !slots(3)) return false;
         if (!runNamed(part_[3], {{"x", h.data()}, {"emb", embN.data()}, {"lora", lora.data()}, {"ctx", ctx.data()},
                                  {"cemb", cemb.data()}, {"st", st.data()}},
                       {{"out", out.data()}}, &err)) return false;

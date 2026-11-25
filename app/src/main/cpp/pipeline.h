@@ -20,6 +20,11 @@ struct GenRequest {
     float guideEnd = 0.5f;         // the guide steers the first part of the steps (ComfyUI's end_percent)
     std::vector<float> noise;      // optional 16*(h/8)*(w/8) starting noise (self-test); empty = from seed
     samp::Choice sampling;         // sampler and noise levels (default: Euler along sigmas(steps))
+    // LoRAs on the neural unit: per drawing piece (4) its slots A (rows x rank) and B (rank x cols) in fp16, as
+    // Lora.packSlots lays them out; empty = no LoRA (the plain "s<W>x<H>" graphs), else the "l<W>x<H>" graphs.
+    // (pointer, count) into memory the caller keeps alive for the whole drawing; nothing is copied.
+    struct Fp16 { const uint16_t* p = nullptr; size_t n = 0; };
+    std::vector<Fp16> loraA, loraB;
 };
 
 struct GenResult {
@@ -50,7 +55,7 @@ public:
     bool canGuide() const { return guideFile_; }
 
 private:
-    bool useSize(int w, int h, std::string* err);
+    bool useSize(int w, int h, bool lora, std::string* err);
     bool loadDraw(std::string* err);
     bool loadPart(int k, std::string* err);
     int resident() const { return mode_ <= 1 ? 4 : mode_ == 2 ? 2 : 0; }
@@ -69,6 +74,12 @@ private:
     std::vector<std::string> sizes_;
     bool guideFile_ = false;
     int w_ = 0, h_ = 0;               // size the loaded pieces are for
+    bool lora_ = false;               // and whether they are the LoRA graphs
+    // the LoRA slots in shared buffers the chip reads in place (A0, B0, ..., A3, B3), kept while LoRA drawings follow
+    struct Shared { void* p = nullptr; size_t bytes = 0; int fd = -1; };
+    Shared loraBuf_[8];
+    bool fillLoraBufs(const GenRequest& req);
+    void freeLoraBufs();
     std::string partG_, decG_, guideG_;  // graph to use in each file at that size ("" = the only one)
     QnnGraph text_, part_[4], dec_;
 };

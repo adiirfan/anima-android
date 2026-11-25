@@ -69,6 +69,24 @@ JNIEXPORT void JNICALL Java_com_anima_npu_Engine_setSampling(JNIEnv* env, jobjec
     g_sampling.erFirst = erFirst;
 }
 
+// LoRAs for Anima's next drawing on the neural unit: 8 direct buffers of fp16 (slots A and B of pieces 0..3, as
+// Lora.packSlots lays them out), or null for none. The buffers are held (global refs) until that drawing is done.
+static std::vector<jobject> g_loraRefs;
+static void dropLoras(JNIEnv* env) { for (jobject o : g_loraRefs) env->DeleteGlobalRef(o); g_loraRefs.clear(); }
+JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_setLoras(JNIEnv* env, jobject, jobjectArray bufs) {
+    std::lock_guard<std::mutex> l(g_mu);
+    dropLoras(env);
+    if (!bufs) return nullptr;
+    if (env->GetArrayLength(bufs) != 8) return env->NewStringUTF("LoRA slots: 8 buffers expected");
+    for (jsize i = 0; i < 8; i++) {
+        jobject b = env->GetObjectArrayElement(bufs, i);
+        if (!b || !env->GetDirectBufferAddress(b)) { dropLoras(env); return env->NewStringUTF("LoRA slots: not a direct buffer"); }
+        g_loraRefs.push_back(env->NewGlobalRef(b));
+        env->DeleteLocalRef(b);
+    }
+    return nullptr;
+}
+
 JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_init(JNIEnv* env, jobject, jstring modelDir, jstring libDir) {
     std::lock_guard<std::mutex> l(g_mu);
     std::string err;
@@ -109,7 +127,13 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_generate(JNIEnv* env, jobj
     if (g_moss) g_moss->release();
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
+    for (size_t i = 0; i < g_loraRefs.size(); i++) {
+        GenRequest::Fp16 f{static_cast<const uint16_t*>(env->GetDirectBufferAddress(g_loraRefs[i])),
+                           (size_t)env->GetDirectBufferCapacity(g_loraRefs[i]) / 2};
+        (i % 2 == 0 ? req.loraA : req.loraB).push_back(f);
+    }
     g_last = g_pipe.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropLoras(env);   // one drawing only
     g_error = g_last.error;
     if (g_releaseLater) { g_pipe.release(); g_releaseLater = false; }
     if (!g_error.empty()) return nullptr;

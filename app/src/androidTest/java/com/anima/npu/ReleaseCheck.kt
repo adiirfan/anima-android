@@ -339,7 +339,9 @@ class ReleaseCheck {
     /** Opens "Steps, seed and memory" and sets [sampler], [scheduler] and a step count other than the usual
      *  (the slider tapped near its start: about 5). Returns the step count the page then shows. */
     private fun setSampling(sampler: String, scheduler: String): Int {
-        if (!device.hasObject(By.res("steps-slider"))) scrollTo(By.text("Steps, seed and memory"), "the steps row").click()
+        // open the panel only when it is closed (a tap on its row closes an open one whose slider is off screen)
+        scrollTo(By.text("Steps, seed and memory"), "the steps row")
+        if (device.hasObject(By.desc("Show steps settings"))) need(By.text("Steps, seed and memory"), "the steps row").click()
         val slider = scrollTo(By.res("steps-slider"), "the steps slider")
         val b = slider.visibleBounds
         device.click(b.left + (b.width() * 0.09).toInt(), b.centerY())

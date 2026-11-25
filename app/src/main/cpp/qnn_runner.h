@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,13 @@ extern int g_loadOptions;
 class QnnGraph {
 public:
     ~QnnGraph() { release(); }
+    // An input given ready in the graph's fp16, used in place on every run (no copy): the LoRA slots "la"/"lb".
+    // The data must stay alive while the graph runs; null clears it. Such inputs get no buffer of their own.
+    void setFixedFp16(const std::string& name, const uint16_t* data);
+    bool hasInput(const std::string& name) const;
+    // An fp16 input living in a shared (rpcmem) buffer [fd]: registered with the chip once, then read in place on
+    // every run with nothing sent (the LoRA slots). Registering the same fd again does nothing; another fd replaces it.
+    bool bindShared(const std::string& name, int fd, std::string* err);
     // group: share one scratch (spill-fill) buffer with other pieces. groupFirst = null starts a new
     // group sized groupSpill bytes (must cover every member); otherwise join groupFirst's group.
     // graph: which graph to use when the file holds several (only that one is loaded); "" = the first.
@@ -80,5 +88,7 @@ private:
     std::vector<std::vector<uint32_t>> dimStore_;
     std::vector<std::string> nameStore_;
     std::vector<IoInfo> in_, out_;
+    std::map<size_t, const uint16_t*> fixed_;   // see setFixedFp16
+    std::map<size_t, std::pair<int, Qnn_MemHandle_t>> shared_;   // see bindShared: input -> (fd, handle)
     std::vector<std::vector<uint8_t>> inBuf_, outBuf_;
 };

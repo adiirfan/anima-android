@@ -105,14 +105,19 @@ object Loras {
      * Why a drawing with LoRAs on [model] cannot go ahead, or null when it can: LoRAs are drawn on the graphics chip
      * only (the AI-chip builds have no place for them yet), and only by models whose LoRA layers are all mapped.
      */
-    fun refusal(model: String, onGpu: Boolean): String? {
+    fun refusal(model: String, onGpu: Boolean, npuSlots: Boolean = false): String? {
         val m = LoraModels.byId(model) ?: return "$model can't use LoRAs"
-        return refusal(m, onGpu)
+        return refusal(m, onGpu, npuSlots)
     }
 
+    /** Anima's AI-chip download has room for LoRAs (Lora.npuSlots). Only Anima so far. */
+    fun npuReady(ctx: Context, model: String) = model == "anima" && Lora.npuSlots(ModelStore.ANIMA.modelDir(ctx)) != null
+
     /** As above for a model's LoRA layers: on the graphics chip, and its engines' LoRA support checked. */
-    fun refusal(m: ModelSpec, onGpu: Boolean): String? {
-        if (!onGpu) return "LoRAs need ${m.title} on the graphics chip: switch it on the models page"
+    fun refusal(m: ModelSpec, onGpu: Boolean, npuSlots: Boolean = false): String? {
+        if (!onGpu && !npuSlots) return if (m.id == "anima")
+            "This Anima download has no room for LoRAs on the AI chip: update Anima on the models page, or switch it to the graphics chip"
+            else "LoRAs need ${m.title} on the graphics chip: switch it on the models page"
         if (!m.ready) return "LoRAs don't work with ${m.title} yet"
         return null
     }

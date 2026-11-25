@@ -26,6 +26,12 @@ object Engine {
      * width*height ARGB pixels, or null (then see [lastError]). [guide]: optional width*height ARGB picture the
      * layout follows, for the first [guideEnd] of the steps at [guideStrength]. [noise] is only for the self-test.
      */
+    /**
+     * LoRAs for the next [generate] only: Lora.packNpu's 8 fp16 direct buffers (slots A and B of the 4 drawing
+     * pieces), held until that drawing ends; null for none. Returns an error, or null.
+     */
+    external fun setLoras(slots: Array<java.nio.ByteBuffer>?): String?
+
     external fun generate(
         qwenIds: IntArray, t5Ids: IntArray, t5Weights: FloatArray, seed: Long, steps: Int, width: Int, height: Int,
         guide: IntArray?, guideStrength: Float, guideEnd: Float, noise: FloatArray?, progress: Progress,

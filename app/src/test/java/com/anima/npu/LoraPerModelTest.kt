@@ -28,7 +28,11 @@ class LoraPerModelTest {
 
     @Test fun drawingRefusesWhatItCannotDrawYet() {
         assertNull(Loras.refusal("anima", onGpu = true))
-        assertEquals("LoRAs need Anima on the graphics chip: switch it on the models page", Loras.refusal("anima", onGpu = false))
+        // Anima on the AI chip: fine when its download has LoRA slots, else it says to update or switch
+        assertEquals("This Anima download has no room for LoRAs on the AI chip: update Anima on the models page, or switch it to the graphics chip",
+            Loras.refusal("anima", onGpu = false))
+        assertNull(Loras.refusal("anima", onGpu = false, npuSlots = true))
+        assertEquals("LoRAs need FLUX.2 klein 4B on the graphics chip: switch it on the models page", Loras.refusal("klein", onGpu = false))
         assertEquals("LoRAs don't work with Toy yet", Loras.refusal(ModelSpec("toy", 128, emptyList(), "Toy"), onGpu = true))
         for (m in listOf("klein", "krea", "qwen", "fibo", "moss", "wan")) assertNull(m, Loras.refusal(m, onGpu = true))
         assertEquals("ling can't use LoRAs", Loras.refusal("ling", onGpu = true))

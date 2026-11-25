@@ -743,11 +743,12 @@ fun Create(
                     }
                 }
                 // LoRAs (up to 4 per model, each model its own set), picked from the ones filed under this model on
-                // the LoRAs page; drawn on the graphics chip only (Loras.refusal)
+                // the LoRAs page; drawn on the graphics chip, or Anima on the AI chip when its download has LoRA slots (Loras.refusal)
                 if (LoraModels.byId(s.model) != null) {
                     val spec = LoraModels.byId(s.model)!!
                     val set = s.loras()
-                    val loraGpu = remember(s.model, installed) { GpuEngine.usesGpu(ctx, s.model) }
+                    // on the graphics chip, or Anima on the AI chip with a download that has LoRA slots
+                    val loraGpu = remember(s.model, installed) { GpuEngine.usesGpu(ctx, s.model) || Loras.npuReady(ctx, s.model) }
                     val canDraw = loraGpu && spec.ready
                     set.forEachIndexed { i, u ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -780,7 +781,8 @@ fun Create(
                         }
                     }
                     when {
-                        !loraGpu -> Note("LoRAs need ${spec.title} on the graphics chip. You can switch it on the models page.")
+                        !loraGpu -> Note(if (s.model == "anima") "LoRAs on the AI chip need the newest Anima download. Update Anima on the models page, or switch it to the graphics chip."
+                            else "LoRAs need ${spec.title} on the graphics chip. You can switch it on the models page.")
                         !spec.ready -> Note("LoRAs for ${spec.title} are coming: they can be added on the LoRAs page but not drawn with yet.")
                         set.isEmpty() -> Note("Optional: style or character add-ons made for ${spec.title}, up to $MAX_LORAS at once. Add the files on the LoRAs page.")
                     }
@@ -824,7 +826,9 @@ fun Create(
                 Text("Steps, seed and memory", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text("$stepsNow steps" + (if (s.sampler.isNotEmpty()) " · ${s.sampler}" else "") + (if (s.scheduler.isNotEmpty()) " · ${s.scheduler}" else ""),
                     fontSize = 13.sp, color = p.muted, maxLines = 1)
-                Icon(AppIcons.Chevron, null, Modifier.rotate(if (s.advanced) 90f else 0f), tint = p.muted)
+                // says whether it is open, for screen readers and the release check
+                Icon(AppIcons.Chevron, if (s.advanced) "Hide steps settings" else "Show steps settings",
+                    Modifier.rotate(if (s.advanced) 90f else 0f), tint = p.muted)
             }
             if (s.advanced) Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -864,8 +868,9 @@ fun Create(
                 Menu("Schedule", if (s.scheduler.isEmpty()) "usual" else s.scheduler, listOf("usual") + Sampling.SCHEDULERS,
                     "scheduler-menu", !s.busy && !fixedSteps) { s.scheduler = if (it == "usual") "" else it }
                 if (s.sampler == "heun") Note("Heun runs the model twice per step, so it takes about twice as long.")
+                // the note takes what the button leaves (unweighted, it took the whole row and hid the button)
                 if (changed) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Note("Not the model's usual settings: pictures can come out worse.", ); Spacer(Modifier.weight(1f))
+                    Box(Modifier.weight(1f)) { Note("Not the model's usual settings: pictures can come out worse.") }
                     TextButton(onClick = { if (anima) s.steps = usual.steps else s.otherSteps.remove(s.model); s.sampler = ""; s.scheduler = "" },
                         enabled = !s.busy) { Text("Usual") }
                 }

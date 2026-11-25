@@ -9,12 +9,14 @@ import java.io.File
 
 /** Draws one queued job with the right engine and saves the picture to the gallery. */
 object Drawer {
+    /** Anima's AI-chip LoRA slots of the last drawing with LoRAs, by what they were made from (Lora.packNpu). */
+    @Volatile private var npuSlotsCache: Pair<String, Array<java.nio.ByteBuffer>>? = null
     data class Result(val bitmap: Bitmap, val entry: Gallery.Entry, val ms: Long)
 
     /** [progress] gets (step, total): step 0 while reading the prompt. Throws with the engine's message on failure. */
     suspend fun draw(ctx: Context, j: Job, progress: (Int, Int) -> Unit): Result = withContext(Dispatchers.Default) {
         // LoRAs the chosen chip or model cannot draw yet: say so before anything loads
-        if (j.loras.isNotEmpty()) Loras.refusal(j.model, GpuEngine.usesGpu(ctx, j.model))?.let { error(it) }
+        if (j.loras.isNotEmpty()) Loras.refusal(j.model, GpuEngine.usesGpu(ctx, j.model), Loras.npuReady(ctx, j.model))?.let { error(it) }
         val loras = Loras.resolve(ctx, j.loras)   // the files, each with its strength (the engine adds them while drawing)
         val err = when (j.model) {
             "klein" -> if (GpuEngine.useForKlein(ctx)) null else Engines.ensureKlein()
@@ -114,8 +116,24 @@ object Drawer {
             } else {
                 val t = Tokens.encode(j.prompt)
                 ai()
+                // LoRAs on the AI chip: laid into the download's LoRA slots, handed over for this drawing only
+                val tPack = System.currentTimeMillis()
+                val slots = if (loras.none { it.second != 0f }) null else {
+                    val sl = Lora.npuSlots(ModelStore.ANIMA.modelDir(ctx)) ?: error(Loras.refusal("anima", false)!!)
+                    // the same LoRAs at the same strengths as last time: the slots made then
+                    val key = "${sl.rank} ${sl.cuts} ${sl.s} " + loras.joinToString { (f, st) -> "${f.absolutePath}:${f.length()}:${f.lastModified()}:$st" }
+                    npuSlotsCache?.takeIf { it.first == key }?.second ?: try {
+                        npuSlotsCache = null   // let the old buffers go before making new ones
+                        Lora.packNpu(loras.map { (f, st) -> Lora.scan(f, LoraModels.ANIMA) to st.toDouble() }, sl)
+                            .also { npuSlotsCache = key to it }
+                    } catch (e: IllegalArgumentException) { error(e.message ?: "This LoRA does not fit Anima") }
+                }
+                if (slots == null) npuSlotsCache = null
+                if (slots != null) android.util.Log.i("anima", "LoRA slots ready in ${System.currentTimeMillis() - tPack} ms")
+                Engine.setLoras(slots)?.let { error(it) }
                 Engine.generate(t.qwen, t.t5, t.t5Weights, j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) },
                     j.guideStrength, j.guideEnd, null, p)
+                    .also { Engine.lastTimes().let { t -> android.util.Log.i("anima", "times: " + t.joinToString { "%.0f".format(it) }) } }
             }
         } ?: error(Engine.lastError())
         var bmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)

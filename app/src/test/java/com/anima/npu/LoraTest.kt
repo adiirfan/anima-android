@@ -118,6 +118,62 @@ class LoraTest {
         }
     }
 
+    @Test fun halfBitsAreExact() {
+        val cases = listOf(1f to 0x3C00, -2f to 0xC000, 65504f to 0x7BFF, 0f to 0, 6.1035156e-05f to 0x0400,
+            0.33333334f to 0x3555, 5.9604645e-08f to 0x0001, 1e-9f to 0, 1e6f to 0x7C00, Float.POSITIVE_INFINITY to 0x7C00,
+            1.0009766f to 0x3C01, 1.0004883f to 0x3C00 /* halfway: to even */, 1.0014648f to 0x3C02 /* halfway: to even */)
+        for ((v, h) in cases) assertEquals("$v", h, Lora.half(v).toInt() and 0xffff)
+    }
+
+    private fun shorts(b: java.nio.ByteBuffer): ShortArray { val s = b.duplicate().order(b.order()).asShortBuffer(); return ShortArray(s.remaining()).also { s.get(it) } }
+
+    @Test fun aiChipSlotsForOneLoraAreThePackedOnesInFp16() {
+        val want = JSONObject(res("tiny_kohya_slots.json").readText())
+        val lo = want.getInt("lo"); val hi = want.getInt("hi"); val rank = want.getInt("rank")
+        val f = Lora.scan(res("tiny_kohya.safetensors"))
+        val (la, lb) = Lora.packSlots(f, lo, hi, rank, 0.7, 256.0)
+        val got = Lora.packNpu(listOf(f to 0.7), Lora.NpuSlots(rank, listOf(lo, hi), 256.0))
+        assertEquals(2, got.size)
+        for ((exp, buf) in listOf(la to got[0], lb to got[1])) {
+            val h = shorts(buf)
+            assertEquals(exp.size, h.size)
+            for (i in exp.indices) assertEquals("at $i", Lora.half(exp[i]), h[i])
+        }
+    }
+
+    @Test fun twoLorasSitSideBySideInTheRank() {
+        val a = Lora.scan(res("tiny_kohya.safetensors")); val b = Lora.scan(res("tiny_kohya_b.safetensors"))
+        val ra = a.maxRank; val rb = b.maxRank
+        val cuts = listOf(0, 2)
+        val got = Lora.packNpu(listOf(a to 1.0, b to 0.5), Lora.NpuSlots(ra + rb, cuts, 256.0))
+        val la = shorts(got[0]); val lb = shorts(got[1])
+        val (aA, aB) = Lora.packSlots(a, 0, 2, ra, 1.0, 256.0)
+        val (bA, bB) = Lora.packSlots(b, 0, 2, rb, 0.5, 256.0)
+        val rank = ra + rb; val rows = aA.size / ra; val cols = aB.size / ra
+        // where only one LoRA has a layer it takes the first columns; where both do, the first LoRA comes first
+        for (row in 0 until rows) for (r in 0 until rank) {
+            val g = la[row * rank + r]
+            val ea = if (r < ra) aA[row * ra + r] else 0f
+            val eb = bA[row * rb + (if (r < ra) r else r - ra).coerceAtMost(rb - 1)]
+            assertTrue("A row $row col $r", g == Lora.half(ea) || g == Lora.half(eb) || g.toInt() == 0)
+        }
+        // every value of both LoRAs' B is somewhere in the combined B (counted after fp16: the tiniest round to 0)
+        var nzA = 0; var nzB = 0; var nz = 0
+        aB.forEach { if (Lora.half(it).toInt() != 0) nzA++ }; bB.forEach { if (Lora.half(it).toInt() != 0) nzB++ }; lb.forEach { if (it.toInt() != 0) nz++ }
+        assertEquals(nzA + nzB, nz)
+        assertEquals(rank * cols, lb.size)
+    }
+
+    @Test fun aiChipSlotsRefuseMoreRankThanTheyHold() {
+        val a = Lora.scan(res("tiny_kohya.safetensors"))
+        try {
+            Lora.packNpu(listOf(a to 1.0, a to 1.0), Lora.NpuSlots(a.maxRank, listOf(0, 2), 256.0))
+            fail("two LoRAs should not fit slots of one LoRA's rank")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message, e.message!!.contains("together have rank"))
+        }
+    }
+
     @Test fun slotsRefuseALoraTooBigForThem() {
         try {
             Lora.packSlots(Lora.scan(res("tiny_kohya.safetensors")), 0, 2, 1, 1.0, 256.0)
