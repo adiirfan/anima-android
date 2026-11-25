@@ -844,7 +844,8 @@ fun Create(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(title, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Box {
-                            Pill("$current  ▾", enabled = enabled, modifier = Modifier.testTag(tag)) { open = true }
+                            if (p.holo) HoloSpinner(current, enabled = enabled, modifier = Modifier.testTag(tag)) { open = true }
+                            else Pill("$current  ▾", enabled = enabled, modifier = Modifier.testTag(tag)) { open = true }
                             DropdownMenu(open, { open = false }) {
                                 options.forEach { o -> DropdownMenuItem(text = { Text(o) }, onClick = { open = false; pick(o) }) }
                             }

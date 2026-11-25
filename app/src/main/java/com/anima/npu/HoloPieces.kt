@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -84,7 +85,7 @@ internal fun HoloSectionLabel(text: String, modifier: Modifier) {
 /** A grey choice button; the chosen one has the glowing bar under its label. Used for Pill and Segmented. */
 @Composable
 internal fun HoloChoice(text: String, selected: Boolean, enabled: Boolean, modifier: Modifier, tab: Boolean = false,
-                        onClick: () -> Unit) {
+                        choice: Boolean = true, onClick: () -> Unit) {
     val p = LocalPaper.current
     Surface(
         onClick = onClick, enabled = enabled, shape = HoloShape, color = p.button, contentColor = p.text,
@@ -97,8 +98,8 @@ internal fun HoloChoice(text: String, selected: Boolean, enabled: Boolean, modif
         ) {
             Text(text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (enabled) p.text else p.muted)
-            Spacer(Modifier.height(5.dp))
-            ChoiceBar(selected, p)
+            // a plain action button ("Open", "Retry") has no bar: only one of a set of choices does
+            if (choice || selected) { Spacer(Modifier.height(5.dp)); ChoiceBar(selected, p) }
         }
     }
 }
@@ -121,7 +122,8 @@ internal fun HoloBigButton(text: String, icon: ImageVector?, enabled: Boolean, b
         onClick = onClick, enabled = enabled, shape = HoloShape, color = p.button, contentColor = ink,
         border = BorderStroke(1.dp, p.buttonEdge),
         modifier = modifier.height(56.dp).semantics { role = Role.Button }
-            .drawBehind { if (enabled) drawRect(p.glow, Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 2.dp.toPx())) },
+            // drawn over the button: a line drawn behind it is hidden by the button's own fill
+            .drawWithContent { drawContent(); if (enabled) drawRect(p.glow, Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 2.dp.toPx())) },
     ) {
         Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             if (busy) { CircularProgressIndicator(Modifier.size(18.dp), color = ink, strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }

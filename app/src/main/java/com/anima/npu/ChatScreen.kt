@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -301,7 +302,11 @@ fun ChatBar(onMenu: () -> Unit, title: String, subtitle: String = "", buttons: I
             if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (p.holo) p.onBar.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (actions != null) Row(verticalAlignment = Alignment.CenterVertically) { actions() }
+        // buttons on the Holo bar take the bar's dark greys in light and dark alike
+        if (actions != null) CompositionLocalProvider(LocalPaper provides
+            if (p.holo) p.copy(button = Color(0xFF3A3A3A), buttonEdge = Color(0xFF4A4A4A), text = p.onBar, muted = Color(0xFFBEBEBE)) else p) {
+            Row(verticalAlignment = Alignment.CenterVertically) { actions() }
+        }
     }
     }
 }

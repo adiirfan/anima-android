@@ -94,7 +94,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 fun Pill(text: String, selected: Boolean = false, enabled: Boolean = true, modifier: Modifier = Modifier,
          onClick: () -> Unit) {
     val p = LocalPaper.current
-    if (p.holo) return HoloChoice(text, selected, enabled, modifier, onClick = onClick)
+    if (p.holo) return HoloChoice(text, selected, enabled, modifier, choice = false, onClick = onClick)
     Surface(
         onClick = onClick, enabled = enabled, shape = CircleShape,
         color = if (selected) p.selected else p.card,
@@ -182,8 +182,10 @@ fun PaperRow(modifier: Modifier = Modifier, divider: Boolean = true, content: @C
 fun PillChoices(options: List<String>, selected: Int, enabled: Boolean = true, modifier: Modifier = Modifier,
                 enabledAt: (Int) -> Boolean = { true }, onSelect: (Int) -> Unit) {
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val holo = LocalPaper.current.holo
         options.forEachIndexed { i, label ->
-            Pill(label, selected = i == selected, enabled = enabled && enabledAt(i)) { onSelect(i) }
+            if (holo) HoloChoice(label, i == selected, enabled && enabledAt(i), Modifier) { onSelect(i) }
+            else Pill(label, selected = i == selected, enabled = enabled && enabledAt(i)) { onSelect(i) }
         }
     }
 }
