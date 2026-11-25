@@ -225,6 +225,16 @@ class LoraModelsTest {
             Target("{i}.f", 8, Perm.None, 8, 12))),
     ))
 
+    @Test fun chipBytesCountEachTableOnce() {
+        // rank 2 on to_q and to_k: one table "0.qkv", rows 0-7 used, rank 4 padded to 16, 4 inputs
+        val f = safetensors(mapOf(
+            "blocks.0.to_q.lora_A.weight" to (listOf(2, 4) to rnd(8, 1)), "blocks.0.to_q.lora_B.weight" to (listOf(4, 2) to rnd(8, 2)),
+            "blocks.0.to_k.lora_A.weight" to (listOf(2, 4) to rnd(8, 3)), "blocks.0.to_k.lora_B.weight" to (listOf(4, 2) to rnd(8, 4))))
+        val found = Lora.scan(f, toy)
+        assertEquals(2L * (8 * 16 + 16 * 4), Lora.gpuBytes(toy, listOf(found to 1.0)))
+        assertEquals(0L, Lora.gpuBytes(toy, listOf(found to 0.0)))
+    }
+
     @Test fun splitByInputAddsUp() {
         val down = rnd(2 * 8, 1); val up = rnd(4 * 2, 2)
         val f = safetensors(mapOf("blocks.0.lin.lora_A.weight" to (listOf(2, 8) to down), "blocks.0.lin.lora_B.weight" to (listOf(4, 2) to up)))

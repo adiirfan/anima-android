@@ -121,6 +121,13 @@ class LoraLibraryTest {
         assertTrue(want.readBytes().contentEquals(f.readBytes()))
     }
 
+    @Test fun aSetTooBigForTheChipIsRefusedPlainly() {
+        val work = dir()
+        try { Loras.engineEnv("anima", listOf(res("tiny_kohya.safetensors") to 1f), work, limit = 1000L); fail("over the limit") }
+        catch (e: IllegalStateException) { assertTrue(e.message, e.message!!.contains("fewer LoRAs")) }
+        assertFalse(File(work, "lora.ulora").exists())
+    }
+
     @Test fun aLoraForAnotherModelIsRefused() {
         try { Loras.engineEnv("klein", listOf(res("tiny_kohya.safetensors") to 1f), dir()); fail("an Anima LoRA on Klein") }
         catch (e: IllegalStateException) { assertTrue(e.message, e.message!!.contains("tiny_kohya")) }

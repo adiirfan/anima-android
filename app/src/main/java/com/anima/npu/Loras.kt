@@ -167,11 +167,14 @@ object Loras {
     }
     fun resolve(ctx: Context, uses: List<LoraUse>) = resolve(dir(ctx), uses)
 
+    /** The most graphics-chip memory a drawing's LoRAs may take (Lora.gpuBytes): a guess until it is measured on a phone. */
+    const val GPU_LIMIT = 1_500_000_000L
+
     /**
      * The graphics engines' setting for a drawing with [set] on [model]: the set written to [work]/lora.ulora (every
      * LoRA read against that model; the engine adds them while it draws), or nothing when no LoRA has a strength.
      */
-    fun engineEnv(model: String, set: List<Pair<File, Float>>, work: File): Map<String, String> {
+    fun engineEnv(model: String, set: List<Pair<File, Float>>, work: File, limit: Long = GPU_LIMIT): Map<String, String> {
         val used = set.filter { it.second != 0f }
         if (used.isEmpty()) return emptyMap()
         val spec = LoraModels.byId(model) ?: throw IllegalStateException("$model can't use LoRAs")
@@ -181,6 +184,9 @@ object Loras {
             }
             fd to st.toDouble()
         }
+        val need = Lora.gpuBytes(spec, found)
+        if (need > limit) throw IllegalStateException("These LoRAs together need about ${(need + 50_000_000) / 100_000_000 / 10.0} GB " +
+            "on the graphics chip, more than the ${limit / 100_000_000 / 10.0} GB it can spare. Use fewer LoRAs, or smaller ones.")
         val out = File(work, "lora.ulora")
         Lora.writeGpu(spec, found, out)
         return mapOf("LORA" to out.absolutePath)

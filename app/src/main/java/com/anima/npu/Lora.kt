@@ -269,6 +269,26 @@ object Lora {
         } finally { rafs.forEach { it.close() } }
     }
 
+    /**
+     * About how much graphics-chip memory the engines take for [set] on [m] (strength 0 left out): per engine table,
+     * one fp16 A (rank x inputs) and one fp16 B over the rows the LoRAs reach (rank x rows), the rank of all the parts on
+     * it padded to 16 as the engines do.
+     */
+    fun gpuBytes(m: ModelSpec, set: List<Pair<Found, Double>>): Long {
+        class T(var rank: Int = 0, var rows: Int = 0, var k: Int = 0)
+        val tables = HashMap<String, T>()
+        for ((f, st) in set) {
+            if (st == 0.0) continue
+            for (l in f.layers) for (t in l.spec.targets) {
+                val s0 = t.srcFrom; val s1 = if (t.srcTo < 0) l.spec.outputs else t.srcTo
+                val c0 = t.colFrom; val c1 = if (t.colTo < 0) l.spec.inputs else t.colTo
+                val e = tables.getOrPut(t.table.replace("{i}", (l.block + t.block).toString())) { T() }
+                e.rank += l.rank; e.rows = maxOf(e.rows, t.row + t.perm.span(s1 - s0)); e.k = c1 - c0
+            }
+        }
+        return tables.values.sumOf { val r = (it.rank + 15) / 16 * 16L; 2L * (r * it.rows + r * it.k) }
+    }
+
     /** A set of LoRAs, all for the same model. */
     fun writeGpu(set: List<Pair<Found, Double>>, out: File) = writeGpu(set.first().first.model, set, out)
 
