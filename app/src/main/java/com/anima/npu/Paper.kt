@@ -27,6 +27,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
@@ -39,6 +40,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
@@ -66,6 +69,7 @@ private val CardShape = RoundedCornerShape(20.dp)
 fun PaperCard(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(16.dp),
               content: @Composable ColumnScope.() -> Unit) {
     val p = LocalPaper.current
+    if (p.holo) return HoloCard(modifier, padding, content)
     Column(
         modifier
             .then(if (p.cardShadow) Modifier.shadow(1.dp, CardShape, ambientColor = Color(0x0F15171C), spotColor = Color(0x0F15171C)) else Modifier)
@@ -79,15 +83,18 @@ fun PaperCard(modifier: Modifier = Modifier, padding: PaddingValues = PaddingVal
 
 /** The small muted heading above a card ("Models", "Today"). */
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) =
+fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    if (LocalPaper.current.holo) return HoloSectionLabel(text, modifier)
     Text(text, modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp), style = MaterialTheme.typography.titleSmall,
         color = LocalPaper.current.muted)
+}
 
 /** A round choice or action button. [selected] draws it filled (the current choice). */
 @Composable
 fun Pill(text: String, selected: Boolean = false, enabled: Boolean = true, modifier: Modifier = Modifier,
          onClick: () -> Unit) {
     val p = LocalPaper.current
+    if (p.holo) return HoloChoice(text, selected, enabled, modifier, onClick = onClick)
     Surface(
         onClick = onClick, enabled = enabled, shape = CircleShape,
         color = if (selected) p.selected else p.card,
@@ -108,6 +115,7 @@ fun Pill(text: String, selected: Boolean = false, enabled: Boolean = true, modif
 fun BigButton(text: String, icon: ImageVector? = null, enabled: Boolean = true, busy: Boolean = false,
               modifier: Modifier = Modifier, onClick: () -> Unit) {
     val p = LocalPaper.current
+    if (p.holo) return HoloBigButton(text, icon, enabled, busy, modifier, onClick)
     Button(onClick, modifier.height(56.dp), enabled = enabled, shape = CircleShape,
         colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent,
             disabledContainerColor = p.line, disabledContentColor = p.muted)) {
@@ -120,6 +128,10 @@ fun BigButton(text: String, icon: ImageVector? = null, enabled: Boolean = true, 
 @Composable
 fun paperSwitchColors(): SwitchColors {
     val p = LocalPaper.current
+    if (p.holo) return SwitchDefaults.colors(
+        checkedThumbColor = Color.White, checkedTrackColor = p.glow, checkedBorderColor = Color.Transparent,
+        uncheckedThumbColor = p.knobOff, uncheckedTrackColor = p.switchOff, uncheckedBorderColor = Color.Transparent,
+    )
     return SwitchDefaults.colors(
         checkedThumbColor = Color.White, checkedTrackColor = p.accent, checkedBorderColor = Color.Transparent,
         uncheckedThumbColor = p.knobOff, uncheckedTrackColor = p.switchOff, uncheckedBorderColor = Color.Transparent,
@@ -130,6 +142,7 @@ fun paperSwitchColors(): SwitchColors {
 @Composable
 fun Segmented(options: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
     val p = LocalPaper.current
+    if (p.holo) return HoloSegmented(options, selected, modifier, onSelect)
     val outer = RoundedCornerShape(14.dp)
     val inner = RoundedCornerShape(10.dp)
     Row(
@@ -179,6 +192,7 @@ fun PillChoices(options: List<String>, selected: Int, enabled: Boolean = true, m
 @Composable
 fun DashedButton(text: String, icon: ImageVector? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val p = LocalPaper.current
+    if (p.holo) return HoloPlainButton(text, icon, enabled, onClick)
     val shape = RoundedCornerShape(10.dp)
     Row(
         Modifier.heightIn(min = 36.dp).clip(shape).background(p.well)
@@ -199,6 +213,7 @@ fun DashedButton(text: String, icon: ImageVector? = null, enabled: Boolean = tru
 @Composable
 fun QueueChip(waiting: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val p = LocalPaper.current
+    if (p.holo) return HoloQueueChip(waiting, modifier, onClick)
     Surface(onClick = onClick, shape = CircleShape, color = p.soft, contentColor = p.softText, modifier = modifier.height(36.dp)) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Queue", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -208,6 +223,27 @@ fun QueueChip(waiting: Int, modifier: Modifier = Modifier, onClick: () -> Unit) 
             }
         }
     }
+}
+
+/** A slider: Material's own under Paper, Holo's thin line and round knob under Holo. */
+@Composable
+fun PaperSlider(value: Float, onValueChange: (Float) -> Unit, valueRange: ClosedFloatingPointRange<Float>, steps: Int = 0,
+                enabled: Boolean = true, modifier: Modifier = Modifier) {
+    if (LocalPaper.current.holo) HoloSlider(value, onValueChange, valueRange, steps, enabled, modifier)
+    else Slider(value, onValueChange, modifier, enabled = enabled, valueRange = valueRange, steps = steps)
+}
+
+/** Holo's blue bracket under a text field (a line along the bottom with short ends); nothing under Paper. */
+@Composable
+fun Modifier.holoUnderline(): Modifier {
+    val p = LocalPaper.current
+    if (!p.holo) return this
+    return drawBehind {
+        val w = 2.dp.toPx(); val tick = 6.dp.toPx()
+        drawRect(p.glow, Offset(0f, size.height - w), Size(size.width, w))
+        drawRect(p.glow, Offset(0f, size.height - tick), Size(w, tick))
+        drawRect(p.glow, Offset(size.width - w, size.height - tick), Size(w, tick))
+    }.padding(start = 6.dp, end = 6.dp, bottom = 10.dp)
 }
 
 /** A number inside a small round badge: the font's extra space above and below is trimmed so it sits in the middle. */
