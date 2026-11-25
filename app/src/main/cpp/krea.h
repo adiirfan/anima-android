@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "qnn_runner.h"
+#include "sampling.h"
 
 // Krea 2 Turbo (12B) on the neural unit (build: phone-v81/krea/build/krea). Qwen3-VL-4B prompt reader in three pieces
 // (text0-2.bin, 8-bit, 128 slots, each giving 4 of Krea's 12 tapped layers), the prompt fusion (fuse.bin), the drawing
@@ -16,6 +17,7 @@ struct KreaRequest {
     std::vector<int32_t> ids;      // Qwen ids of the whole Krea template (system turn, prompt, assistant opening)
     uint64_t seed = 0;
     int width = 768, height = 768;
+    samp::Choice sampling;         // sampler and noise levels (default: Euler along sigmas.txt)
 };
 
 struct KreaResult {
@@ -39,5 +41,13 @@ private:
     size_t tableBytes_ = 0;
     const float* mods_ = nullptr;
     size_t modsBytes_ = 0;
+    // Any other noise level: mods_table.f16 (1001 levels, sigma = k / 1000: the 6 block rows that change with the
+    // level, then the output layer's row) blended between neighbours, plus mods_blocks.f32 (each block's own
+    // table, then the output layer's 2 rows). Downloads from before 2026-11-25 lack them: only the 8 levels then.
+    const _Float16* modTab_ = nullptr;
+    size_t modTabBytes_ = 0;
+    const float* modBlk_ = nullptr;
+    size_t modBlkBytes_ = 0;
+    const float* modsAt(double sigma, std::vector<float>* buf, std::string* err) const;
     QnnGraph dec_;
 };

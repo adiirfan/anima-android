@@ -329,6 +329,48 @@ class ReleaseCheck {
         }
     }
 
+    /** Opens "Steps, seed and memory" and sets [sampler], [scheduler] and a step count other than the usual
+     *  (the slider tapped near its start: about 5). Returns the step count the page then shows. */
+    private fun setSampling(sampler: String, scheduler: String): Int {
+        if (!device.hasObject(By.res("steps-slider"))) scrollTo(By.text("Steps, seed and memory"), "the steps row").click()
+        val slider = scrollTo(By.res("steps-slider"), "the steps slider")
+        val b = slider.visibleBounds
+        device.click(b.left + (b.width() * 0.09).toInt(), b.centerY())
+        Thread.sleep(400)
+        val steps = Regex("Steps: (\\d+)").find(need(By.textStartsWith("Steps: "), "the step count").text)!!.groupValues[1].toInt()
+        scrollTo(By.res("sampler-menu"), "the sampler menu").click()
+        need(By.text(sampler), "$sampler in the sampler menu").click()
+        scrollTo(By.res("scheduler-menu"), "the schedule menu").click()
+        need(By.text(scheduler), "$scheduler in the schedule menu").click()
+        need(By.text("$sampler  ▾"), "$sampler chosen")
+        return steps
+    }
+
+    // Every model that draws from words also draws with a sampler, schedule and step count of the user's choosing
+    // (a sampler that adds fresh noise, and a step count other than the model's usual one), and the job and the
+    // gallery record them. Wan and Fibo (they need a picture) are not covered here.
+    @Test fun cb_everyModelTakesOtherSettings() {
+        go("Create")
+        for (c in menu) {
+            if (c.id in NEEDS_PICTURE || !installed(c.id)) continue
+            if (DrawSettings.fixedSteps(ctx, c.id)) { log("${c.name}: this download only has its own steps"); continue }
+            log("drawing with ${c.name}: euler_ancestral, simple, other steps")
+            pickModel(c.name)
+            setPrompt("a quiet mountain village at dawn, safe")
+            val steps = setSampling("euler_ancestral", "simple")
+            if (c.id != "anima" && steps == DrawSettings.usual(ctx, c.id).steps) fail("${c.name}: the slider did not change the steps")
+            val job = draw(c.id, minutes = 10)
+            assertEquals("${c.name}: the job's sampler", "euler_ancestral", job.sampler)
+            assertEquals("${c.name}: the job's schedule", "simple", job.scheduler)
+            assertEquals("${c.name}: the job's steps", steps, job.steps)
+            val e = Gallery.list(ctx).firstOrNull { it.uri.toString() == job.resultUri } ?: fail("${c.name}: not in the gallery")
+            assertEquals("${c.name}: steps in the gallery", steps, e.steps)
+            assertEquals("${c.name}: sampler in the gallery", "euler_ancestral", e.sampler)
+            scrollTo(By.text("Usual"), "the Usual button").click()
+            need(By.textContains("(usual)"), "the usual sampler back")
+        }
+    }
+
     /** A picture the check drew itself (never one of the phone owner's), drawn now with Anima when the drawing
      *  test did not run first. */
     private fun picture(): Uri? {
@@ -357,6 +399,153 @@ class ReleaseCheck {
                 waitForJob("wan", before, minutes = 15)
             } else draw(c.id, minutes = 10)
             scrollTo(By.text("Remove"), "the Remove button").click()
+        }
+    }
+
+    // Wan and Fibo (they start from a picture) also draw with a sampler, schedule and step count of the user's
+    // choosing, recorded in the job and the gallery
+    @Test fun db_pictureModelsTakeOtherSettings() {
+        go("Create")
+        val pic = picture() ?: return
+        for (id in listOf("fibo", "wan")) {
+            val c = menu.firstOrNull { it.id == id } ?: continue
+            if (!installed(id)) continue
+            if (DrawSettings.fixedSteps(ctx, id)) { log("${c.name}: this download only has its own steps"); continue }
+            log("${c.name} from a picture: euler_ancestral, simple, other steps")
+            pickModel(c.name)
+            setPrompt(if (id == "wan") "The light shifts slowly and the leaves move in a breeze." else "Make it night with a starry sky, safe")
+            choosePicture(By.text(if (device.hasObject(By.text("Change"))) "Change" else "Choose picture"), pic)
+            val steps = setSampling("euler_ancestral", "simple")
+            if (steps == DrawSettings.usual(ctx, id).steps) fail("${c.name}: the slider did not change the steps")
+            val job = if (id == "wan") {
+                val before = Queue.store.all().map { it.id }.toSet()
+                scrollTo(By.text("Draw"), "the Draw button").click()
+                waitForJob("wan", before, minutes = 15)
+            } else draw(id, minutes = 10)
+            assertEquals("${c.name}: the job's sampler", "euler_ancestral", job.sampler)
+            assertEquals("${c.name}: the job's schedule", "simple", job.scheduler)
+            assertEquals("${c.name}: the job's steps", steps, job.steps)
+            val e = Gallery.list(ctx).firstOrNull { it.uri.toString() == job.resultUri } ?: fail("${c.name}: not in the gallery")
+            assertEquals("${c.name}: steps in the gallery", steps, e.steps)
+            assertEquals("${c.name}: sampler in the gallery", "euler_ancestral", e.sampler)
+            scrollTo(By.text("Usual"), "the Usual button").click()
+            need(By.textContains("(usual)"), "the usual sampler back")
+            scrollTo(By.text("Remove"), "the Remove button").click()
+        }
+    }
+
+    /** A small made-up LoRA (rank 2) for [spec] in kohya names: block 0 of two of its layers (from layer [first]),
+     *  written to [f]. */
+    private fun tinyLora(f: File, seed: Long, spec: ModelSpec, first: Int) {
+        val rnd = java.util.Random(seed)
+        val head = org.json.JSONObject(); val data = java.io.ByteArrayOutputStream()
+        var off = 0L
+        fun put(name: String, rows: Int, cols: Int) {
+            val b = java.nio.ByteBuffer.allocate(rows * cols * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            repeat(rows * cols) { b.putFloat((rnd.nextGaussian() * 0.02).toFloat()) }
+            data.write(b.array())
+            head.put(name, org.json.JSONObject().put("dtype", "F32").put("shape", org.json.JSONArray(listOf(rows, cols)))
+                .put("data_offsets", org.json.JSONArray(listOf(off, off + rows * cols * 4L))))
+            off += rows * cols * 4L
+        }
+        for (l in spec.layers.drop(first).take(2)) {
+            val p = "lora_unet_" + l.path.replace("{i}", "0").replace('.', '_')
+            put("$p.lora_down.weight", 2, l.inputs)
+            put("$p.lora_up.weight", l.outputs, 2)
+        }
+        val hb = head.toString().toByteArray()
+        f.outputStream().use { o ->
+            o.write(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(hb.size.toLong()).array())
+            o.write(hb); data.writeTo(o)
+        }
+    }
+
+    // Every model on the graphics chip draws with LoRAs from the app's list: a tiny made-up one per model (2 layers,
+    // rank 2, kohya names), two at their own strengths for Anima. The job and the gallery record them.
+    @Test fun dc_everyModelDrawsWithALora() {
+        go("Create")
+        for ((k, c) in menu.withIndex()) {
+            val spec = LoraModels.byId(c.id) ?: continue
+            if (!installed(c.id)) continue
+            if (!GpuEngine.usesGpu(ctx, c.id)) {
+                pickModel(c.name)
+                scrollTo(By.textStartsWith("LoRAs need ${spec.title} on the graphics chip"), "the note that LoRAs need the graphics chip")
+                log("${c.name} is on the AI chip here: the LoRA note is shown"); continue
+            }
+            val pic = if (c.id in NEEDS_PICTURE) picture() ?: continue else null
+            val names = (if (c.id == "anima") listOf("a", "b") else listOf("a")).map { "release-check-$k-$it.safetensors" }
+            names.forEachIndexed { i, n -> tinyLora(File(Loras.dir(ctx), n), 5L + i, spec, i) }
+            try {
+                log("drawing with ${c.name} and ${names.size} LoRA(s)")
+                pickModel(c.name)
+                setPrompt(when (c.id) { "wan" -> "The light shifts slowly and the leaves move in a breeze."
+                    "fibo" -> "Make it night with a starry sky, safe"; else -> "a quiet mountain village at dawn, safe" })
+                if (pic != null) choosePicture(By.text(if (device.hasObject(By.text("Change"))) "Change" else "Choose picture"), pic)
+                Upscaler.setAuto(ctx, false)
+                val strengths = ArrayList<Float>()
+                for ((i, n) in names.withIndex()) {
+                    scrollTo(By.res("lora-button"), "the LoRA button").click()
+                    need(By.text(Loras.title(n)), "${Loras.title(n)} in the menu").click()
+                    val slider = scrollTo(By.res("lora-strength-$i"), "LoRA ${i + 1}'s strength slider")
+                    if (names.size > 1) {
+                        slider.visibleBounds.let { b -> device.click(b.left + (b.width() * (if (i == 0) 0.4 else 0.7)).toInt(), b.centerY()) }
+                        Thread.sleep(400)
+                    }
+                    strengths.clear()
+                    strengths.addAll(device.findObjects(By.text(java.util.regex.Pattern.compile("×[0-9.]+"))).map { o -> o.text.removePrefix("×").toFloat() })
+                }
+                log("${c.name} with LoRAs at $strengths")
+                assertEquals("${c.name}: strengths shown for every LoRA", names.size, strengths.size)
+                val job = if (c.id == "wan") {
+                    val before = Queue.store.all().map { it.id }.toSet()
+                    scrollTo(By.text("Draw"), "the Draw button").click()
+                    waitForJob("wan", before, minutes = 15)
+                } else draw(c.id, minutes = 10)
+                assertEquals("${c.name}: the job's LoRAs", names, job.loras.map { it.name })
+                for (i in names.indices) assertEquals("${c.name}: LoRA ${i + 1}'s strength in the job", strengths[i], job.loras[i].strength, 0.001f)
+                val e = Gallery.list(ctx).firstOrNull { it.uri.toString() == job.resultUri } ?: fail("${c.name}: the LoRA picture is not in the gallery")
+                assertEquals("${c.name}: the LoRAs in the gallery", job.loras, e.loras)
+                for (n in names) scrollTo(By.desc("Remove ${Loras.title(n)}"), "the button that removes ${Loras.title(n)}").click()
+                if (pic != null) scrollTo(By.text("Remove"), "the Remove button").click()
+            } finally { names.forEach { Loras.remove(ctx, it) } }
+        }
+    }
+
+    // The LoRAs page: a LoRA file handed over as if from the file picker (which never opens) is added under its model,
+    // renamed and deleted there
+    @Test fun dd_lorasPage() {
+        val src = File(ctx.cacheDir, "release-check-upload.safetensors")
+        tinyLora(src, 9, LoraModels.ANIMA, 0)
+        val before = Loras.infos(ctx).map { it.file }.toSet()
+        var added: String? = null
+        try {
+            go("LoRAs")
+            Intents.init()
+            try {
+                intending(not(isInternal())).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(src))))
+                need(By.res("loras-add"), "the Add button").click()
+                need(By.textStartsWith("Added "), "the note that the LoRA was added")
+            } finally { Intents.release() }
+            val info = Loras.infos(ctx).firstOrNull { it.file !in before } ?: fail("the added LoRA is not in the list")
+            added = info.file
+            assertEquals("the added LoRA's model", "anima", info.model)
+            need(By.text("Anima"), "the Anima section")
+            need(By.res("lora-row-${info.file}"), "the added LoRA's row").click()
+            need(By.text("Rename"), "Rename in the row's menu").click()
+            need(By.res("lora-rename-field"), "the rename box").text = "Release check LoRA"
+            need(By.text("Save"), "the Save button").click()
+            need(By.text("Release check LoRA"), "the new name on the page")
+            assertEquals("the new name in the list", "Release check LoRA", Loras.title(ctx, info.file))
+            need(By.res("lora-row-${info.file}"), "the renamed LoRA's row").click()
+            need(By.text("Delete"), "Delete in the row's menu").click()
+            need(By.text("Delete Release check LoRA?"), "the question before deleting")
+            need(By.text("Delete"), "the Delete button").click()
+            need(By.textStartsWith("Deleted "), "the note that the LoRA was deleted")
+            assertTrue("the LoRA file is still there", Loras.file(ctx, info.file) == null)
+            added = null
+        } finally {
+            src.delete()
+            added?.let { Loras.remove(ctx, it) }
         }
     }
 

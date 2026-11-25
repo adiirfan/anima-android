@@ -1,0 +1,311 @@
+package com.anima.npu
+
+import org.json.JSONObject
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * A user's LoRA (.safetensors): finds which model it is for (LoraModels), checks its layers against that model, and
+ * turns them into what each chip takes. The graphics engines get a simple file of the layers in their own tables;
+ * Anima's AI-chip build would take two packed inputs per piece ("slots": every layer computes W x + (x A) B).
+ * Both use the strength the user picked; layers the engines have no place for (the modulation, the prompt adapter)
+ * are counted and left out.
+ */
+object Lora {
+    /** One tensor of a .safetensors file: where its numbers are, counted from the start of the data. */
+    class Entry(val dtype: String, val shape: List<Long>, val begin: Long, val end: Long)
+
+    /** Anima's layers whose output goes straight into the residual stream: its AI-chip build scales those by 1/S. */
+    private val TO_RESIDUAL = setOf("self_attn_output_proj", "cross_attn_output_proj", "mlp_layer2")
+    /** The AI-chip slots' rows of A and columns of B per Anima block. */
+    val SLOT_ROWS = LoraModels.ANIMA.layers.sumOf { it.inputs }
+    val SLOT_COLS = LoraModels.ANIMA.layers.sumOf { it.outputs }
+
+    class Layer(val block: Int, val spec: LayerSpec, val rank: Int, val alpha: Double, val down: Entry, val up: Entry) {
+        /** The layer's name inside a block, kohya style ("self_attn_q_proj"). */
+        val name get() = spec.path.substringAfter("{i}.").replace('.', '_')
+    }
+
+    class Found(val file: File, val dataStart: Long, val model: ModelSpec, val layers: List<Layer>, val skipped: Int) {
+        val maxRank get() = layers.maxOf { it.rank }
+    }
+
+    // ---- reading .safetensors ----
+
+    private val SIZES = mapOf("F64" to 8, "F32" to 4, "F16" to 2, "BF16" to 2, "I64" to 8, "I32" to 4, "I16" to 2,
+        "I8" to 1, "U8" to 1, "BOOL" to 1, "F8_E4M3" to 1, "F8_E5M2" to 1)
+
+    private fun notSafetensors(): Nothing = throw IllegalArgumentException("This is not a .safetensors LoRA file, or it is damaged.")
+
+    /** The file's tensors by name, and where their data starts. */
+    fun header(f: File): Pair<Map<String, Entry>, Long> {
+        val len = f.length()
+        if (len < 10) notSafetensors()
+        RandomAccessFile(f, "r").use { raf ->
+            val b8 = ByteArray(8); raf.readFully(b8)
+            val n = ByteBuffer.wrap(b8).order(ByteOrder.LITTLE_ENDIAN).long
+            if (n < 2 || n > 100_000_000 || n > len - 8) notSafetensors()
+            val hb = ByteArray(n.toInt()); raf.readFully(hb)
+            val json = try { JSONObject(String(hb, Charsets.UTF_8)) } catch (e: Exception) { notSafetensors() }
+            val start = 8 + n
+            val out = HashMap<String, Entry>()
+            for (k in json.keys()) {
+                if (k == "__metadata__") continue
+                val o = json.optJSONObject(k) ?: notSafetensors()
+                val dtype = o.optString("dtype"); val size = SIZES[dtype] ?: notSafetensors()
+                val sh = o.optJSONArray("shape") ?: notSafetensors()
+                val shape = (0 until sh.length()).map { sh.getLong(it) }
+                val offs = o.optJSONArray("data_offsets") ?: notSafetensors()
+                if (offs.length() != 2) notSafetensors()
+                val b = offs.getLong(0); val e = offs.getLong(1)
+                val count = shape.fold(1L) { a, x -> a * x }
+                if (b < 0 || e < b || e > len - start || e - b != count * size) notSafetensors()
+                out[k] = Entry(dtype, shape, b, e)
+            }
+            return out to start
+        }
+    }
+
+    private fun half(h: Int): Float {
+        val s = (h shr 15) and 1; val e = (h shr 10) and 0x1f; val m = h and 0x3ff
+        val v = when (e) {
+            0 -> m / 1024f * 2f.pow(-14)
+            31 -> if (m == 0) Float.POSITIVE_INFINITY else Float.NaN
+            else -> (1 + m / 1024f) * 2f.pow(e - 15)
+        }
+        return if (s == 1) -v else v
+    }
+    private fun Float.pow(p: Int) = Math.pow(this.toDouble(), p.toDouble()).toFloat()
+
+    /** A tensor's numbers as floats (the number types LoRA files use). */
+    fun floats(raf: RandomAccessFile, dataStart: Long, e: Entry): FloatArray {
+        val bytes = ByteArray((e.end - e.begin).toInt())
+        raf.seek(dataStart + e.begin); raf.readFully(bytes)
+        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val n = (e.shape.fold(1L) { a, x -> a * x }).toInt()
+        return when (e.dtype) {
+            "F32" -> FloatArray(n) { bb.getFloat(it * 4) }
+            "F16" -> FloatArray(n) { half(bb.getShort(it * 2).toInt() and 0xffff) }
+            "BF16" -> FloatArray(n) { Float.fromBits((bb.getShort(it * 2).toInt() and 0xffff) shl 16) }
+            "F64" -> FloatArray(n) { bb.getDouble(it * 8).toFloat() }
+            "I64" -> FloatArray(n) { bb.getLong(it * 8).toFloat() }
+            "I32" -> FloatArray(n) { bb.getInt(it * 4).toFloat() }
+            else -> throw IllegalArgumentException("This LoRA stores its numbers as ${e.dtype}, which the app cannot read yet.")
+        }
+    }
+
+    // ---- finding the layers ----
+
+    private val SUFFIX = Regex("""^(.+)\.(lora_A\.weight|lora_B\.weight|lora_down\.weight|lora_up\.weight|alpha)$""")
+    private val PREFIXES = listOf("base_model.model.", "model.diffusion_model.", "diffusion_model.", "transformer.", "unet.")
+    private val OTHER_TYPES = listOf(Regex("""\.lokr_""") to "LoKr", Regex("""\.hada_""") to "LoHa",
+        Regex("""\.dora_scale$""") to "DoRA", Regex("""\.oft_""") to "OFT", Regex("""\.lora_mid\.""") to "LoCon",
+        Regex("""\.diff(_b)?$""") to "a full-weight difference")
+
+    /** Every name a model's layers go by in LoRA files (kohya "lora_unet_" + path with "_", the dotted path, aliases). */
+    private val names = java.util.WeakHashMap<ModelSpec, Map<String, Pair<LayerSpec, Int>>>()
+    private fun namesOf(m: ModelSpec): Map<String, Pair<LayerSpec, Int>> = synchronized(names) {
+        names.getOrPut(m) {
+            val out = HashMap<String, Pair<LayerSpec, Int>>()
+            for (spec in m.layers) for (i in 0 until spec.count) for (path in listOf(spec.path) + spec.aliases) {
+                val p = path.replace("{i}", i.toString())
+                out[p] = spec to i
+                out["lora_unet_" + p.replace('.', '_')] = spec to i
+            }
+            out
+        }
+    }
+    private fun lookup(m: ModelSpec, base: String): Pair<LayerSpec, Int>? {
+        val n = namesOf(m)
+        n[base]?.let { return it }
+        val stripped = PREFIXES.firstOrNull { base.startsWith(it) }?.let { base.removePrefix(it) } ?: return null
+        return n[stripped]
+    }
+
+    private class Parts { var down: Entry? = null; var up: Entry? = null; var alpha: Entry? = null }
+
+    /** The file's LoRA layers by name (the key without its ending), refusing the LoRA types that cannot be added. */
+    private fun parts(tensors: Map<String, Entry>): Map<String, Parts> {
+        for (k in tensors.keys) for ((mark, type) in OTHER_TYPES)
+            if (mark.containsMatchIn(k)) throw IllegalArgumentException("This is a $type file. The app can only use plain LoRAs.")
+        val out = LinkedHashMap<String, Parts>()
+        for ((k, e) in tensors) {
+            val m = SUFFIX.find(k) ?: continue
+            val p = out.getOrPut(m.groupValues[1]) { Parts() }
+            when (m.groupValues[2]) {
+                "lora_down.weight", "lora_A.weight" -> p.down = e
+                "lora_up.weight", "lora_B.weight" -> p.up = e
+                else -> p.alpha = e
+            }
+        }
+        return out.filterValues { it.down != null || it.up != null }
+    }
+
+    /** [parts] read against [m]: its layers (sizes checked; throws on a mismatch) and how many it leaves out. */
+    private fun against(m: ModelSpec, parts: Map<String, Parts>, f: File, start: Long, raf: RandomAccessFile): Found {
+        val layers = ArrayList<Layer>(); var skipped = 0
+        for ((base, p) in parts) {
+            val hit = lookup(m, base)
+            if (hit == null) { skipped++; continue }
+            val (s, block) = hit
+            val where = "Block $block ${s.path.substringAfter("{i}.")}"
+            val down = p.down ?: throw IllegalArgumentException("$where has only half of its LoRA (no down part).")
+            val up = p.up ?: throw IllegalArgumentException("$where has only half of its LoRA (no up part).")
+            if (down.shape.size != 2 || up.shape.size != 2) throw IllegalArgumentException("$where is not a plain LoRA layer.")
+            val r = down.shape[0].toInt()
+            if (down.shape[1] != s.inputs.toLong()) throw IllegalArgumentException(
+                "$where has ${down.shape[1]} inputs here, but ${m.title}'s has ${s.inputs}: this LoRA was made for a different model.")
+            if (up.shape[0] != s.outputs.toLong()) throw IllegalArgumentException(
+                "$where has ${up.shape[0]} outputs here, but ${m.title}'s has ${s.outputs}: this LoRA was made for a different model.")
+            if (up.shape[1] != r.toLong() || r < 1 || r > 1024) throw IllegalArgumentException("$where: its two halves do not fit together.")
+            val alpha = p.alpha?.let { a ->
+                if (a.shape.fold(1L) { x, y -> x * y } != 1L) throw IllegalArgumentException("$where has an odd alpha.")
+                floats(raf, start, a)[0].toDouble()
+            } ?: r.toDouble()
+            layers.add(Layer(block, s, r, alpha, down, up))
+        }
+        if (layers.isEmpty()) throw IllegalArgumentException("This file has no layers ${m.title} can use.")
+        val order = m.layers.withIndex().associate { it.value to it.index }
+        layers.sortWith(compareBy({ it.block }, { order[it.spec] }))
+        return Found(f, start, m, layers, skipped)
+    }
+
+    /** Reads [f]'s layer list against model [m] (the numbers are read later, a layer at a time). */
+    fun scan(f: File, m: ModelSpec): Found {
+        val (tensors, start) = header(f)
+        val p = parts(tensors)
+        return RandomAccessFile(f, "r").use { against(m, p, f, start, it) }
+    }
+
+    /**
+     * Which model [f] is for: the one that takes the most of its layers (the first in the app's order on a tie). A
+     * model whose names match but whose sizes do not is out; when that leaves none, its size message is the reason.
+     */
+    fun detect(f: File): Pair<ModelSpec, Found> {
+        val (tensors, start) = header(f)
+        val p = parts(tensors)
+        RandomAccessFile(f, "r").use { raf ->
+            var best: Found? = null; var why: Pair<Int, String>? = null
+            for (m in LoraModels.ALL) {
+                val hits = p.keys.count { lookup(m, it) != null }
+                if (hits == 0) continue
+                try {
+                    val found = against(m, p, f, start, raf)
+                    if (best == null || found.layers.size > best.layers.size) best = found
+                } catch (e: IllegalArgumentException) {
+                    if (why == null || hits > why.first) why = hits to (e.message ?: "")
+                }
+            }
+            best?.let { return it.model to it }
+            throw IllegalArgumentException(why?.second
+                ?: "This LoRA doesn't match any model in the app. It may be made for a different model, or another version of one.")
+        }
+    }
+
+    /** Reads [f]'s layer list for whichever model it is for. */
+    fun scan(f: File): Found = detect(f).second
+
+    // ---- what the chips take ----
+
+    /**
+     * The graphics engines' LoRA file for a set of LoRAs of model [m], each with its strength: "ULORA01\n", int32
+     * count, then per entry int32 name length, name (the engine's table, "3.sa_qkv"), int32 first row, rank, rows,
+     * inputs, float down[rank][inputs], float up[rows][rank]. One entry per place a layer lands (a table, its first
+     * row, which of the layer's rows and input columns): the layer's rows put in the engine's order, zeros between.
+     * Several LoRAs on the same place become one entry of their ranks added up (downs stacked, ups side by side, each
+     * up times alpha / rank * its strength), which adds exactly their sum. A strength of 0 leaves that LoRA out.
+     */
+    fun writeGpu(m: ModelSpec, set: List<Pair<Found, Double>>, out: File) {
+        val used = set.filter { it.second != 0.0 }
+        require(used.all { it.first.model.id == m.id }) { "every LoRA of a drawing must be for ${m.title}" }
+        val rafs = used.map { RandomAccessFile(it.first.file, "r") }
+        try {
+            val order = m.layers.withIndex().associate { it.value to it.index }
+            // (block, layer, target) -> the parts on it, in the set's order: (which LoRA, its layer)
+            val groups = java.util.TreeMap<Triple<Int, Int, Int>, MutableList<Pair<Int, Layer>>>(
+                compareBy<Triple<Int, Int, Int>>({ it.first }, { it.second }, { it.third }))
+            used.forEachIndexed { i, (f, _) ->
+                for (l in f.layers) for (ti in l.spec.targets.indices)
+                    groups.getOrPut(Triple(l.block, order[l.spec]!!, ti)) { ArrayList() }.add(i to l)
+            }
+            BufferedOutputStream(FileOutputStream(out), 1 shl 20).use { os ->
+                fun ints(vararg v: Int) {
+                    val b = ByteBuffer.allocate(4 * v.size).order(ByteOrder.LITTLE_ENDIAN); v.forEach { b.putInt(it) }; os.write(b.array())
+                }
+                fun floats(v: FloatArray) {
+                    val b = ByteBuffer.allocate(4 * v.size).order(ByteOrder.LITTLE_ENDIAN); v.forEach { b.putFloat(it) }; os.write(b.array())
+                }
+                os.write("ULORA01\n".toByteArray())
+                ints(groups.size)
+                for ((place, parts) in groups) {
+                    val spec = m.layers[place.second]; val t = spec.targets[place.third]
+                    val s0 = t.srcFrom; val s1 = if (t.srcTo < 0) spec.outputs else t.srcTo
+                    val c0 = t.colFrom; val c1 = if (t.colTo < 0) spec.inputs else t.colTo
+                    val k = c1 - c0; val rows = t.perm.span(s1 - s0)
+                    val rank = parts.sumOf { it.second.rank }
+                    val name = t.table.replace("{i}", (place.first + t.block).toString()).toByteArray()
+                    ints(name.size); os.write(name)
+                    ints(t.row, rank, rows, k)
+                    val down = FloatArray(rank * k); val up = FloatArray(rows * rank)
+                    var r0 = 0
+                    for ((i, l) in parts) {
+                        val d = floats(rafs[i], used[i].first.dataStart, l.down)
+                        val u = floats(rafs[i], used[i].first.dataStart, l.up)
+                        val scale = (l.alpha / l.rank * used[i].second).toFloat()
+                        for (j in 0 until l.rank) System.arraycopy(d, j * spec.inputs + c0, down, (r0 + j) * k, k)
+                        for (o in s0 until s1) {
+                            val e = t.perm.dest(o - s0, m.headDim, s1 - s0)
+                            for (j in 0 until l.rank) up[e * rank + r0 + j] = u[o * l.rank + j] * scale
+                        }
+                        r0 += l.rank
+                    }
+                    floats(down); floats(up)
+                }
+            }
+        } finally { rafs.forEach { it.close() } }
+    }
+
+    /** A set of LoRAs, all for the same model. */
+    fun writeGpu(set: List<Pair<Found, Double>>, out: File) = writeGpu(set.first().first.model, set, out)
+
+    /** One LoRA at [strength]. */
+    fun writeGpu(found: Found, strength: Double, out: File) = writeGpu(found.model, listOf(found to strength), out)
+
+    /**
+     * The AI chip's two LoRA inputs for blocks [lo, hi) built with slots of [rank]: la (blocks x [SLOT_ROWS], rank),
+     * every layer's down transposed and stacked by rows; lb (rank, blocks x [SLOT_COLS]), every up transposed and
+     * stacked by columns, times alpha / rank * [strength] (and / [s], the build's residual scale, for layers that write
+     * straight into the residual). Unused rows and columns stay zero.
+     */
+    fun packSlots(found: Found, lo: Int, hi: Int, rank: Int, strength: Double, s: Double): Pair<FloatArray, FloatArray> {
+        found.maxRank.let { if (it > rank) throw IllegalArgumentException(
+            "This LoRA has rank $it, and the AI-chip files take at most rank $rank. Use the graphics chip for it.") }
+        val nb = hi - lo
+        val cols = nb * SLOT_COLS
+        val la = FloatArray(nb * SLOT_ROWS * rank)
+        val lb = FloatArray(rank * cols)
+        RandomAccessFile(found.file, "r").use { raf ->
+            for (l in found.layers) {
+                if (l.block < lo || l.block >= hi) continue
+                val j = l.block - lo
+                val at = LoraModels.ANIMA.layers.indexOf(l.spec)
+                require(at >= 0) { "the AI-chip slots are Anima's" }
+                val ra = j * SLOT_ROWS + LoraModels.ANIMA.layers.take(at).sumOf { it.inputs }
+                val cb = j * SLOT_COLS + LoraModels.ANIMA.layers.take(at).sumOf { it.outputs }
+                val sp = l.spec
+                val down = floats(raf, found.dataStart, l.down)   // (r, in)
+                val up = floats(raf, found.dataStart, l.up)       // (out, r)
+                val scale = (l.alpha / l.rank * strength / (if (l.name in TO_RESIDUAL) s else 1.0)).toFloat()
+                for (r in 0 until l.rank) {
+                    for (k in 0 until sp.inputs) la[(ra + k) * rank + r] = down[r * sp.inputs + k]
+                    for (o in 0 until sp.outputs) lb[r * cols + cb + o] = up[o * l.rank + r] * scale
+                }
+            }
+        }
+        return la to lb
+    }
+}

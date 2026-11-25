@@ -127,5 +127,12 @@ object Engine {
     external fun npuBusyNs(): Long
 
     /** Frees every piece on the neural unit (called when the app goes to the background). */
+    /**
+     * The sampling for the next picture only, whichever model draws it: [sampler] -1 for the model's own, else an
+     * index into [Sampling.SAMPLERS]; [sigmas] the noise levels of every step (no final 0), null for the model's
+     * own; [erFirst] ER-SDE's first level for that model (Sampling.Plan).
+     */
+    external fun setSampling(sampler: Int, sigmas: DoubleArray?, erFirst: Double)
+
     external fun release()
 }

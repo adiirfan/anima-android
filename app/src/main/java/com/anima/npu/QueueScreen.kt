@@ -61,8 +61,9 @@ fun enqueueFromCreate(ctx: Context, s: CreateState): Job {
         File(Queue.dir(ctx), name).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         name
     }
-    val j = Job(id, System.currentTimeMillis(), s.model, s.qwenDrawing, s.prompt, s.seed, s.steps, s.tier, s.shape,
-        s.guideStrength, s.guideEnd, src, "create")
+    val j = Job(id, System.currentTimeMillis(), s.model, s.qwenDrawing, s.prompt, s.seed, s.jobSteps(), s.tier, s.shape,
+        s.guideStrength, s.guideEnd, src, "create", sampler = s.sampler, scheduler = s.scheduler,
+        loras = s.jobLoras())
     Queue.store.add(j)
     QueueService.kick(ctx)
     return j

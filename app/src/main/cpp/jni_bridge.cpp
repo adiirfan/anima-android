@@ -11,6 +11,7 @@
 #include "fibo.h"
 #include "moss.h"
 #include "wan.h"
+#include "sampling.h"
 
 namespace {
 Pipeline g_pipe;
@@ -29,7 +30,8 @@ WanResult g_wanLast;
 std::mutex g_mu;
 GenResult g_last;
 std::string g_error;
-std::atomic<bool> g_releaseLater{false};  // asked to free memory while a picture was being made
+std::atomic<bool> g_releaseLater{false};
+samp::Choice g_sampling;   // set by setSampling() for the next picture, then back to the model's own  // asked to free memory while a picture was being made
 
 std::string str(JNIEnv* env, jstring s) {
     const char* c = env->GetStringUTFChars(s, nullptr);
@@ -45,7 +47,27 @@ std::vector<int32_t> ints(JNIEnv* env, jintArray a) {
 }
 }  // namespace
 
+// The sampling for the next picture only (taken by whichever generate runs next).
+samp::Choice takeSampling() {
+    samp::Choice c = std::move(g_sampling);
+    g_sampling = samp::Choice();
+    return c;
+}
+
 extern "C" {
+
+// sampler: -1 the model's own, else samp::Kind. sigmas: the noise levels of every step (no final 0), or null for the
+// model's own. erFirst: ER-SDE's first level for this model.
+JNIEXPORT void JNICALL Java_com_anima_npu_Engine_setSampling(JNIEnv* env, jobject, jint sampler, jdoubleArray sigmas, jdouble erFirst) {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_sampling = samp::Choice();
+    g_sampling.kind = sampler >= 0 && sampler < samp::KINDS ? sampler : samp::OWN;
+    if (sigmas) {
+        g_sampling.sig.resize(env->GetArrayLength(sigmas));
+        env->GetDoubleArrayRegion(sigmas, 0, (jsize)g_sampling.sig.size(), g_sampling.sig.data());
+    }
+    g_sampling.erFirst = erFirst;
+}
 
 JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_init(JNIEnv* env, jobject, jstring modelDir, jstring libDir) {
     std::lock_guard<std::mutex> l(g_mu);
@@ -86,6 +108,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_generate(JNIEnv* env, jobj
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
     if (g_wan) g_wan->release();
+    req.sampling = takeSampling();
     g_last = g_pipe.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     g_error = g_last.error;
     if (g_releaseLater) { g_pipe.release(); g_releaseLater = false; }
@@ -179,6 +202,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kleinGenerate(JNIEnv* env,
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
     if (g_wan) g_wan->release();
+    req.sampling = takeSampling();
     g_kleinLast = g_klein.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     g_error = g_kleinLast.error;
     if (g_releaseLater) { g_pipe.release(); g_klein.release(); if (g_qimg) g_qimg->release(); g_releaseLater = false; }
@@ -226,6 +250,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kreaGenerate(JNIEnv* env, 
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
     if (g_wan) g_wan->release();
+    req.sampling = takeSampling();
     g_kreaLast = g_krea.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     g_error = g_kreaLast.error;
     if (g_releaseLater) { g_pipe.release(); g_krea.release(); g_releaseLater = false; }
@@ -278,6 +303,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_qwenGenerate(JNIEnv* env, 
     jmethodID onStep = env->GetMethodID(env->GetObjectClass(progress), "onStep", "(II)V");
     g_qimgLast = QimgResult();
     std::string err;
+    g_qimg->sampling = takeSampling();
     bool ok = g_qimg->generate(ints(env, ids), (uint64_t)seed, width, height, &g_qimgLast, &err,
                                rgb.empty() ? nullptr : rgb.data(), [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     g_error = ok ? "" : err;
@@ -345,6 +371,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_fiboGenerate(JNIEnv* env, 
     jmethodID onStep = env->GetMethodID(env->GetObjectClass(progress), "onStep", "(II)V");
     g_fiboLast = FiboResult();
     std::string err;
+    g_fibo->sampling = takeSampling();
     bool ok = g_fibo->generate(ints(env, ids), (uint64_t)seed, rgb.data(), &g_fiboLast, &err,
                                [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     g_error = ok ? "" : err;
@@ -395,6 +422,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_mossGenerate(JNIEnv* env, 
     jmethodID onStep = env->GetMethodID(env->GetObjectClass(progress), "onStep", "(II)V");
     g_mossLast = MossResult();
     std::string err;
+    g_moss->sampling = takeSampling();
     bool ok = g_moss->generate(c.data(), (int)(c.size() / 4096), u.data(), (int)(u.size() / 4096), (uint64_t)seed,
                                &g_mossLast, &err, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     g_error = ok ? "" : err;
@@ -444,6 +472,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_wanGenerate(JNIEnv* env, j
     jmethodID onStep = env->GetMethodID(env->GetObjectClass(progress), "onStep", "(II)V");
     g_wanLast = WanResult();
     std::string err;
+    g_wan->sampling = takeSampling();
     bool ok = g_wan->generate(r.data(), (int)(r.size() / 4096), px.data(), (uint64_t)seed, &g_wanLast, &err,
                               [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     g_error = ok ? "" : err;

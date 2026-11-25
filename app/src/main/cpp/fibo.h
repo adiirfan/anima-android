@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sampling.h"
+
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -25,6 +27,7 @@ struct FiboResult {
 
 class Fibo {
 public:
+    samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: the model's own)
     ~Fibo();
     bool init(const std::string& dir, const std::string& libDir, std::string* err);
     // ids: "<|im_start|>user\n" + the JSON edit request with its 576 <|image_pad|> words + "<|im_end|>\n

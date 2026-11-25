@@ -20,7 +20,9 @@ object Gallery {
     /** [kind]: "edit" for a picture made from another picture (an edit or an upscale), else "picture" (also for
      *  pictures saved before 2026-11-24, which did not record it). Clips are told apart by their file type. */
     data class Entry(val uri: Uri, val prompt: String, val seed: Long, val steps: Int, val ms: Long, val width: Int, val savedAt: Long,
-                     val height: Int = width, val kind: String = "picture")
+                     val height: Int = width, val kind: String = "picture",
+                     val sampler: String = "", val scheduler: String = "",   // "" = the model's own (Sampling)
+                     val loras: List<LoraUse> = emptyList())    // the LoRAs drawn with
 
     private fun index(ctx: Context) = File(ctx.getExternalFilesDir(null), "gallery.json")
 
@@ -32,7 +34,8 @@ object Gallery {
             val o = a.getJSONObject(i)
             Entry(Uri.parse(o.getString("uri")), o.getString("prompt"), o.getLong("seed"), o.getInt("steps"),
                 o.optLong("ms"), o.optInt("width", 512), o.optLong("savedAt"), o.optInt("height", o.optInt("width", 512)),
-                o.optString("kind", "picture"))
+                o.optString("kind", "picture"), o.optString("sampler", ""), o.optString("scheduler", ""),
+                lorasFromJson(o))
         }
     }
 
@@ -40,7 +43,8 @@ object Gallery {
         val a = JSONArray()
         list.forEach { e ->
             a.put(JSONObject().put("uri", e.uri.toString()).put("prompt", e.prompt).put("seed", e.seed)
-                .put("steps", e.steps).put("ms", e.ms).put("width", e.width).put("height", e.height).put("savedAt", e.savedAt).put("kind", e.kind))
+                .put("steps", e.steps).put("ms", e.ms).put("width", e.width).put("height", e.height).put("savedAt", e.savedAt).put("kind", e.kind)
+                .put("sampler", e.sampler).put("scheduler", e.scheduler).put("loras", lorasToJson(e.loras)))
         }
         index(ctx).writeText(a.toString())
     }
@@ -83,13 +87,14 @@ object Gallery {
         android.media.MediaScannerConnection.scanFile(ctx, arrayOf(path), null, null)
     }
 
-    fun save(ctx: Context, bmp: Bitmap, prompt: String, seed: Long, steps: Int, ms: Long, kind: String = "picture"): Entry {
+    fun save(ctx: Context, bmp: Bitmap, prompt: String, seed: Long, steps: Int, ms: Long, kind: String = "picture",
+             sampler: String = "", scheduler: String = "", loras: List<LoraUse> = emptyList()): Entry {
         val now = System.currentTimeMillis()
         val r = ctx.contentResolver
         val uri = create(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "anima_${now}_$seed.png", "image/png", "picture")
         r.openOutputStream(uri)!!.use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         finish(ctx, uri)
-        val e = Entry(uri, prompt, seed, steps, ms, bmp.width, now, bmp.height, kind)
+        val e = Entry(uri, prompt, seed, steps, ms, bmp.width, now, bmp.height, kind, sampler, scheduler, loras)
         write(ctx, read(ctx).apply { add(0, e) })
         return e
     }
@@ -107,7 +112,8 @@ object Gallery {
     }
 
     /** A clip as an MP4 video in Pictures/Anima ([VideoWriter]); [frames]: w*h ARGB each. The entry's size is a frame's. */
-    fun saveVideo(ctx: Context, frames: List<IntArray>, w: Int, h: Int, prompt: String, seed: Long, steps: Int, ms: Long): Entry {
+    fun saveVideo(ctx: Context, frames: List<IntArray>, w: Int, h: Int, prompt: String, seed: Long, steps: Int, ms: Long,
+                  sampler: String = "", scheduler: String = "", loras: List<LoraUse> = emptyList()): Entry {
         val now = System.currentTimeMillis()
         val r = ctx.contentResolver
         val uri = create(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "anima_${now}_$seed.mp4", "video/mp4", "clip")
@@ -121,7 +127,7 @@ object Gallery {
             runCatching { r.delete(uri, null, null) }; throw t
         }
         finish(ctx, uri)
-        val e = Entry(uri, prompt, seed, steps, ms, w, now, h)
+        val e = Entry(uri, prompt, seed, steps, ms, w, now, h, sampler = sampler, scheduler = scheduler, loras = loras)
         write(ctx, read(ctx).apply { add(0, e) })
         return e
     }
@@ -131,7 +137,8 @@ object Gallery {
     fun replace(ctx: Context, old: Entry, bmp: Bitmap): Entry {
         // the kind as the gallery recorded it: [old] may be rebuilt from a queue job, which does not know it
         val kind = read(ctx).firstOrNull { it.uri == old.uri }?.kind ?: old.kind
-        val e = save(ctx, bmp, old.prompt, old.seed, old.steps, old.ms, kind).copy(savedAt = old.savedAt)
+        val e = save(ctx, bmp, old.prompt, old.seed, old.steps, old.ms, kind, old.sampler, old.scheduler, old.loras)
+            .copy(savedAt = old.savedAt)
         runCatching { ctx.contentResolver.delete(old.uri, null, null) }
         write(ctx, read(ctx).filter { it.uri != old.uri && it.uri != e.uri }.toMutableList().apply { add(0, e) })
         Queue.store.all().filter { it.resultUri == old.uri.toString() }.forEach { j ->

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "qnn_runner.h"
+#include "sampling.h"
 
 struct GenRequest {
     std::vector<int32_t> qwenIds;  // Qwen tokenizer ids, no start/end tokens
@@ -18,6 +19,7 @@ struct GenRequest {
     float guideStrength = 1.f;
     float guideEnd = 0.5f;         // the guide steers the first part of the steps (ComfyUI's end_percent)
     std::vector<float> noise;      // optional 16*(h/8)*(w/8) starting noise (self-test); empty = from seed
+    samp::Choice sampling;         // sampler and noise levels (default: Euler along sigmas(steps))
 };
 
 struct GenResult {

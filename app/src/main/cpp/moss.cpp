@@ -57,7 +57,6 @@ std::string streamKey(const std::string& name) {
     return name.substr(0, 2) + std::to_string(atoi(name.c_str() + 2) % 2);
 }
 
-double noiseScaler(double x) { return x * (std::exp(std::pow(x, 0.3)) + 10.0); }
 
 }  // namespace
 
@@ -130,8 +129,8 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
         fclose(f);
     }
     if (sig.empty()) { *err = "no noise levels in sigmas.txt"; return false; }
-    const int STEPS = (int)sig.size();
-    sig.push_back(0);
+    sig = samp::levels(sampling, sig);
+    const int STEPS = (int)sig.size() - 1;
     const int NP = euler_ ? 1 : 2;   // passes per step: the prompt, and the empty prompt for guidance
     if (nc < 1 || nc > T || (NP == 2 && (nu < 1 || nu > T))) { *err = "prompt too long (more than 256 words with the template)"; return false; }
     if (progress) progress(0, STEPS);
@@ -176,26 +175,27 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
 
     // ---- drawing: 25 steps; every step loads the 42 block files in turn and runs each for both passes
     t0 = nowMs();
-    std::vector<float> z((size_t)N * C), d((size_t)N * C), old((size_t)N * C), oldD((size_t)N * C);
+    std::vector<float> z((size_t)N * C);
     std::mt19937_64 rng(seed);
     std::normal_distribution<float> nd(0.f, 1.f);
     for (auto& v : z) v = nd(rng);
-    // ER-SDE (stage 3) on the flow model, as ComfyUI's sample_er_sde: lambda = sigma / (1 - sigma)
-    std::vector<double> s2 = sig;
-    if (!euler_ && s2[0] >= 1.0) s2[0] = 0.99997997;   // offset_first_sigma_for_snr at shift 5
-    std::vector<double> lam(s2.size());
-    for (size_t i = 0; i < s2.size(); i++) lam[i] = s2[i] > 0 ? s2[i] / (1 - s2[i]) : 0.0;
+    if (sig[0] != 1.0) for (auto& v : z) v *= (float)sig[0];   // a schedule that starts below full noise
     std::vector<std::string> paths;
     for (int k = 0; k < NB; k++) paths.push_back(dir_ + "/md" + std::to_string(k) + ".bin");
-    for (int i = 0; i < STEPS; i++) {
-        if (progress) progress(i + 1, STEPS);
-        // the step's shared modulation (both passes use the same)
+    samp::Hooks hk;
+    hk.erSdeFirst = sampling.erFirst;
+    hk.noise = [&](std::vector<float>& n) { for (auto& v : n) v = nd(rng); };
+    // one model run: both passes (the prompt, and the empty prompt for guidance) through the 42 blocks, then the
+    // guided velocity (the 8-step build has no empty-prompt pass: the prompt's velocity as it is)
+    hk.eval = [&](const std::vector<float>& at, double sd, int call, std::vector<float>& out) {
+        if (progress) progress(std::min(call + 1, STEPS), STEPS);
+        // the run's shared modulation (both passes use the same)
         {
             Shm& ts = buf("c_ts", 256 * 2, err);
             if (!err->empty()) return false;
             auto* t = (_Float16*)ts.p;
             for (int k = 0; k < 128; k++) {
-                double a = s2[i] * 1000.0 * std::exp(-std::log(10000.0) * k / 128.0);
+                double a = sd * 1000.0 * std::exp(-std::log(10000.0) * k / 128.0);
                 t[k] = (_Float16)std::cos(a); t[128 + k] = (_Float16)std::sin(a);
             }
             if (!runFile("mtime.bin", err, "c_")) return false;
@@ -213,10 +213,10 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
             Shm& x0 = buf(pf + "xt0", xt0[p].size() * 2, err);
             if (!err->empty()) return false;
             auto* l = (_Float16*)lat.p;
-            for (size_t k = 0; k < z.size(); k++) l[k] = (_Float16)z[k];
+            for (size_t k = 0; k < at.size(); k++) l[k] = (_Float16)at[k];
             memcpy(x0.p, xt0[p].data(), xt0[p].size() * 2);
         }
-        const bool slg = !euler_ && s2[i] >= SLG_END;
+        const bool slg = NP == 2 && sd >= SLG_END;
         // blocks: load ahead on helper threads, run both passes as each one is ready
         std::vector<std::unique_ptr<QnnCtx>> ctxs(NB);
         std::vector<std::future<bool>> loads(NB);
@@ -253,49 +253,25 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
         for (int k = 0; k < NB; k++) if (loads[k].valid()) loads[k].wait();
         if (!ok) return false;
         auto* vc = (const _Float16*)bufs_["c_vel"].p;
-        if (euler_) {   // the 8-step build: one flow step on the prompt's velocity, no guidance
-            const float dt = (float)(sig[i + 1] - sig[i]);
-            for (size_t k = 0; k < z.size(); k++) z[k] += dt * (float)vc[k];
-            LOGI("step %d of %d done", i + 1, STEPS);
-            continue;
-        }
-        // guidance, then the sampler step
-        auto* vu = (const _Float16*)bufs_["u_vel"].p;
-        for (size_t k = 0; k < z.size(); k++) {
-            float u = (float)vu[k];
-            d[k] = z[k] - (float)s2[i] * (u + (float)CFG * ((float)vc[k] - u));
-        }
-        const int stage = std::min(3, i + 1);
-        if (sig[i + 1] == 0) {
-            z = d;
+        if (NP == 1) {
+            for (size_t k = 0; k < out.size(); k++) out[k] = (float)vc[k];
         } else {
-            double ls = lam[i], lt = lam[i + 1];
-            double as = s2[i] / ls, at = s2[i + 1] / lt;
-            double rr = noiseScaler(lt) / noiseScaler(ls);
-            for (size_t k = 0; k < z.size(); k++) z[k] = (float)(at / as * rr) * z[k] + (float)(at * (1 - rr)) * d[k];
-            if (stage >= 2) {
-                double dt = lt - ls, step = -dt / 200.0, s = 0, su = 0;
-                for (int q = 0; q < 200; q++) {
-                    double pos = lt + q * step, sc = noiseScaler(pos);
-                    s += 1.0 / sc; su += (pos - ls) / sc;
-                }
-                s *= step; su *= step;
-                float c2 = (float)(at * (dt + s * noiseScaler(lt)) / (ls - lam[i - 1]));
-                float c3 = stage >= 3 ? (float)(at * (dt * dt / 2 + su * noiseScaler(lt))) : 0.f;
-                float den3 = stage >= 3 ? (float)((ls - lam[i - 2]) / 2) : 1.f;
-                for (size_t k = 0; k < z.size(); k++) {
-                    float dd = (d[k] - old[k]);   // times 1 / (ls - lam[i-1]), folded into c2 below
-                    float ddv = dd / (float)(ls - lam[i - 1]);
-                    z[k] += c2 * dd;
-                    if (stage >= 3) z[k] += c3 * (ddv - oldD[k]) / den3;
-                    oldD[k] = ddv;
-                }
+            auto* vu = (const _Float16*)bufs_["u_vel"].p;
+            for (size_t k = 0; k < out.size(); k++) {
+                float u = (float)vu[k];
+                out[k] = u + (float)CFG * ((float)vc[k] - u);
             }
-            float sn = (float)(at * std::sqrt(std::max(0.0, lt * lt - ls * ls * rr * rr)));
-            for (auto& v : z) v += sn * nd(rng);
         }
-        old = d;
-        LOGI("step %d of %d done", i + 1, STEPS);
+        LOGI("model run %d done (sigma %.4f)", call + 1, sd);
+        return true;
+    };
+    {
+        std::string e2;
+        const int own = euler_ ? samp::EULER : samp::ER_SDE;
+        if (!samp::run(sampling.kind < 0 ? own : sampling.kind, sig, z, hk, &e2)) {
+            if (err->empty()) *err = e2;
+            return false;
+        }
     }
     r->msSteps = nowMs() - t0;
 

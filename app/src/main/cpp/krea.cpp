@@ -23,7 +23,7 @@ namespace {
 constexpr int T = 128;             // reader slots: the template's system turn and "<|im_start|>user\n" first
 constexpr int DROP = 34;           // those rows, left out of what the drawing model reads
 constexpr int TS = 96;             // prompt slots of the drawing model (rows DROP.., then padding)
-constexpr int QH = 2560, NTAP = 12, D = 6144, NB = 28, NMOD = NB + 1;
+constexpr int QH = 2560, NTAP = 12, D = 6144, NB = 28, NMOD = NB + 1, TAB_LEVELS = 1001;
 constexpr int32_t PAD = 151643;
 constexpr size_t ROWS = 151936;
 constexpr float NEG = -30000.f;
@@ -117,7 +117,38 @@ bool KreaPipeline::init(const std::string& modelDir, const std::string& libDir, 
     { std::ifstream f(dir_ + "/sigmas.txt"); float v; while (f >> v) sig_.push_back(v); }
     const size_t steps = sig_.size() ? sig_.size() - 1 : 0;
     if (steps < 1 || !mods_ || modsBytes_ != steps * NMOD * 6 * D * 4) { *err = "mods.f32 / sigmas.txt missing or not matching"; return false; }
+    if (modTab_) munmap(const_cast<_Float16*>(modTab_), modTabBytes_);
+    if (modBlk_) munmap(const_cast<float*>(modBlk_), modBlkBytes_);
+    modTab_ = static_cast<const _Float16*>(mapFile(dir_ + "/mods_table.f16", &modTabBytes_));
+    modBlk_ = static_cast<const float*>(mapFile(dir_ + "/mods_blocks.f32", &modBlkBytes_));
+    if (!modTab_ || !modBlk_ || modTabBytes_ != (size_t)TAB_LEVELS * 7 * D * 2 || modBlkBytes_ != ((size_t)NB * 6 + 2) * D * 4) {
+        if (modTab_) munmap(const_cast<_Float16*>(modTab_), modTabBytes_);
+        if (modBlk_) munmap(const_cast<float*>(modBlk_), modBlkBytes_);
+        modTab_ = nullptr; modBlk_ = nullptr;   // an older download: its own 8 levels only
+    }
     return true;
+}
+
+// The modulations at noise level sigma: mods.f32's own row when sigma is one of its 8 levels, else blended from the
+// table into buf (NMOD x 6 x D).
+const float* KreaPipeline::modsAt(double sigma, std::vector<float>* buf, std::string* err) const {
+    for (size_t k = 0; k + 1 < sig_.size(); k++)
+        if ((float)sigma == sig_[k]) return mods_ + k * NMOD * 6 * D;
+    if (!modTab_) { *err = "This Krea download only has its own 8 steps: update Krea on the models page to change steps or the schedule"; return nullptr; }
+    buf->assign((size_t)NMOD * 6 * D, 0.f);
+    const double pos = std::clamp(sigma, 0.0, 1.0) * (TAB_LEVELS - 1);
+    const int i0 = std::min((int)pos, TAB_LEVELS - 2);
+    const float w = (float)(pos - i0);
+    const _Float16* a = modTab_ + (size_t)i0 * 7 * D;
+    const _Float16* b = a + 7 * D;
+    std::vector<float> row(7 * (size_t)D);
+    for (size_t k = 0; k < row.size(); k++) row[k] = (float)a[k] * (1 - w) + (float)b[k] * w;
+    for (int i = 0; i < NB; i++)
+        for (size_t k = 0; k < (size_t)6 * D; k++) (*buf)[(size_t)i * 6 * D + k] = row[k] + modBlk_[(size_t)i * 6 * D + k];
+    const float* fin = modBlk_ + (size_t)NB * 6 * D;
+    for (int r = 0; r < 2; r++)
+        for (int d = 0; d < D; d++) (*buf)[((size_t)NB * 6 + r) * D + d] = row[(size_t)6 * D + d] + fin[(size_t)r * D + d];
+    return buf->data();
 }
 
 void KreaPipeline::release() { dec_.release(); }
@@ -188,7 +219,8 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
         return ((size_t)c * lh + 2 * py + dy) * lw + 2 * px + dx;
     };
     // the drawing blocks, each loaded on a helper thread while the one before it runs
-    const int steps = (int)sig_.size() - 1;
+    std::vector<double> sig = samp::levels(req.sampling, std::vector<double>(sig_.begin(), sig_.end() - 1));
+    if (sig[0] != 1.0) for (auto& e : lat) e *= (float)sig[0];   // a schedule that starts below full noise
     std::vector<std::unique_ptr<QnnGraph>> blk(NB);
     std::vector<std::future<bool>> load(NB);
     std::vector<std::string> lerr(NB);
@@ -198,20 +230,26 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
             return blk[k]->load(dir_ + "/b" + std::to_string(k) + ".bin", &lerr[k], false, nullptr, 0, key + "_" + std::to_string(k));
         });
     };
-    for (int s = 0; s < steps; s++) {
-        const float sg = sig_[s], sn = sig_[s + 1];
+    std::vector<float> mbuf;
+    samp::Hooks hk;
+    hk.erSdeFirst = req.sampling.erFirst;
+    hk.noise = [&](std::vector<float>& n) { for (auto& e : n) e = nd(rng); };
+    hk.progress = progress;
+    hk.eval = [&](const std::vector<float>& at, double sd, int call, std::vector<float>& out) {
+        const float* mods = modsAt(sd, &mbuf, &err);
+        if (!mods) return false;
         for (int j = 0; j < Ni; j++)
-            for (int f = 0; f < 64; f++) img[(size_t)j * 64 + f] = lat[patchIdx(j, f)];
-        if (s == 0) dump("img0", img);
+            for (int f = 0; f < 64; f++) img[(size_t)j * 64 + f] = at[patchIdx(j, f)];
+        if (call == 0) dump("img0", img);
         start(0);
         for (int i = 0; i < NB; i++) {
             double tw = nowMs();
             bool ok = load[i].get();
             res.msWait += nowMs() - tw;
-            if (!ok) { err = "block " + std::to_string(i) + ": " + lerr[i]; return res; }
+            if (!ok) { err = "block " + std::to_string(i) + ": " + lerr[i]; return false; }
             if (i + 1 < NB) start(i + 1);
-            const float* m = mods_ + ((size_t)s * NMOD + i) * 6 * D;
-            const float* mf = mods_ + ((size_t)s * NMOD + NB) * 6 * D;
+            const float* m = mods + (size_t)i * 6 * D;
+            const float* mf = mods + (size_t)NB * 6 * D;
             bool ran;
             if (i == 0)
                 ran = runNamed(*blk[i], {{"img", img.data()}, {"txt", txt.data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
@@ -222,15 +260,22 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
             else
                 ran = runNamed(*blk[i], {{"x", x.data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}, {"mf", mf}},
                                {{"v", v.data()}}, &err);
-            if (!ran) { for (auto& l : load) if (l.valid()) l.wait(); return res; }
+            if (!ran) { for (auto& l : load) if (l.valid()) l.wait(); return false; }
             if (i > 0 && i < NB - 1) x.swap(x2);
-            if (s == 0 && i == 0) dump("x0", x);
+            if (call == 0 && i == 0) dump("x0", x);
             blk[i].reset();
         }
-        if (s == 0) dump("v0", v);
+        if (call == 0) dump("v0", v);
         for (int j = 0; j < Ni; j++)
-            for (int f = 0; f < 64; f++) lat[patchIdx(j, f)] += (sn - sg) * v[(size_t)j * 64 + f];   // Euler, flow velocity
-        progress(s + 1, steps);
+            for (int f = 0; f < 64; f++) out[patchIdx(j, f)] = v[(size_t)j * 64 + f];
+        return true;
+    };
+    {
+        std::string e2;
+        if (!samp::run(req.sampling.kind < 0 ? samp::EULER : req.sampling.kind, sig, lat, hk, &e2)) {
+            if (err.empty()) err = e2;
+            return res;
+        }
     }
     dump("latN", lat);
     double t2 = nowMs();

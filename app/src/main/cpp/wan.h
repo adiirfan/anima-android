@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sampling.h"
+
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -28,6 +30,7 @@ struct WanResult {
 
 class Wan {
 public:
+    samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: the model's own)
     ~Wan();
     bool init(const std::string& dir, const std::string& libDir, std::string* err);
     // rows: n x 4096 (the prompt as read by the reader, n <= 512); rgb: the start picture, 768 x 768 x 3 bytes.

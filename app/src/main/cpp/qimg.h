@@ -1,4 +1,5 @@
 #pragma once
+#include "sampling.h"
 
 #include <cstdint>
 #include <functional>
@@ -27,6 +28,7 @@ struct QimgResult {
 
 class QwenImage {
 public:
+    samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: Euler along schedule())
     ~QwenImage();
     // drawDir: another folder holding the drawing model's files (sp<k>.bin), e.g. a fine-tune of the same shape;
     // empty or without sp0.bin = dir. The readers, word tables and decoder always come from dir.

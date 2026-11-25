@@ -13,6 +13,9 @@ object Drawer {
 
     /** [progress] gets (step, total): step 0 while reading the prompt. Throws with the engine's message on failure. */
     suspend fun draw(ctx: Context, j: Job, progress: (Int, Int) -> Unit): Result = withContext(Dispatchers.Default) {
+        // LoRAs the chosen chip or model cannot draw yet: say so before anything loads
+        if (j.loras.isNotEmpty()) Loras.refusal(j.model, GpuEngine.usesGpu(ctx, j.model))?.let { error(it) }
+        val loras = Loras.resolve(ctx, j.loras)   // the files, each with its strength (the engine adds them while drawing)
         val err = when (j.model) {
             "klein" -> if (GpuEngine.useForKlein(ctx)) null else Engines.ensureKlein()
             "krea" -> if (GpuEngine.useForKrea(ctx)) null else Engines.ensureKrea()
@@ -28,6 +31,11 @@ object Drawer {
         val kleinTier = kleinTier(ctx)
         val (w, h) = if (j.model in BIG_MODELS) 768 to 768 else pictureSize(if (j.model == "klein") kleinTier else j.tier, if (j.model == "klein" && kleinSquareOnly(ctx)) 0 else j.shape)
         val src = j.sourceFile?.let { BitmapFactory.decodeFile(File(Queue.dir(ctx), it).absolutePath) }
+        // steps, sampler and noise levels: the model's own unless the job chose others
+        val plan = DrawSettings.plan(ctx, j, w, h)
+        if (plan.sigmas != null && DrawSettings.fixedSteps(ctx, j.model))
+            error("This Krea download only has its own 8 steps: update Krea on the models page to change steps or the schedule")
+        val ai = { Engine.setSampling(plan.sampler, plan.sigmas, plan.erFirst) }   // just before an AI-chip drawing
         val p = Progress { i, n -> progress(i, n) }
         val t0 = System.currentTimeMillis()
         if (j.model == "upscale") {   // the source picture 4x bigger, saved as a new picture
@@ -46,13 +54,14 @@ object Drawer {
             val rows = WanReader.read(ctx, if (gpu) GpuEngine.wanDir(ctx) else ModelStore.WAN.modelDir(ctx), j.prompt)
             val frames = if (gpu) {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
-                GpuEngine.wanGenerate(ctx, rows, e, j.seed, p)
+                GpuEngine.wanGenerate(ctx, rows, e, j.seed, plan, p, loras)
             } else {
+                ai()
                 val all = Engine.wanGenerate(rows, rgb, j.seed, p) ?: error(Engine.lastError())
                 List(all.size / (w * h)) { f -> all.copyOfRange(f * w * h, (f + 1) * w * h) }
             }
             val ms = System.currentTimeMillis() - t0
-            val entry = Gallery.saveVideo(ctx, frames, w, h, j.prompt, j.seed, 8, ms)
+            val entry = Gallery.saveVideo(ctx, frames, w, h, j.prompt, j.seed, plan.steps, ms, j.sampler, j.scheduler, j.loras)
             return@withContext Result(Bitmap.createBitmap(frames[0], w, h, Bitmap.Config.ARGB_8888), entry, ms)
         }
         val px = when (j.model) {
@@ -63,47 +72,49 @@ object Drawer {
                     j.prompt, aiChip = Chip.supported)
                 if (gpu) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
-                    GpuEngine.mossGenerate(ctx, cond, j.seed, p)
-                } else Engine.mossGenerate(cond, unc, j.seed, p)
+                    GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras)
+                } else { ai(); Engine.mossGenerate(cond, unc, j.seed, p) }
             }
             "fibo" -> {
                 val e = src?.let { guidePixels(it, w, h) } ?: error("Fibo only edits pictures: choose a picture to edit")
                 if (GpuEngine.useForFibo(ctx)) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
-                    GpuEngine.fiboGenerate(ctx, j.prompt, j.seed, e, p)
-                } else Engine.fiboGenerate(QwenImageTokens.encodeFibo(j.prompt), j.seed, e, p)
+                    GpuEngine.fiboGenerate(ctx, j.prompt, j.seed, e, plan, p, loras)
+                } else { ai(); Engine.fiboGenerate(QwenImageTokens.encodeFibo(j.prompt), j.seed, e, p) }
             }
             "qwen" -> if (GpuEngine.useForQwen(ctx)) {
                 if (src != null) error("Editing with Qwen-Image needs the AI-chip version: the graphics-chip version only draws from text")
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 QwenImageTokens.init(GpuEngine.qwenDir(ctx))   // the graphics download carries its own word list
-                GpuEngine.qwenGenerate(ctx, QwenImageTokens.encode(j.prompt, false), j.seed, w, h, p)
+                GpuEngine.qwenGenerate(ctx, QwenImageTokens.encode(j.prompt, false), j.seed, w, h, plan, p, loras)
             } else {
                 val e = if (ModelStore.QWEN.installed(ctx) == "small") null else src?.let { guidePixels(it, w, h) }
+                ai()
                 Engine.qwenGenerate(QwenImageTokens.encode(j.prompt, e != null), j.seed, w, h, e, p)
             }
             "klein" -> if (GpuEngine.useForKlein(ctx)) {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 KleinTokens.init(GpuEngine.kleinDir(ctx))   // the graphics download carries its own word list
-                GpuEngine.kleinGenerate(ctx, KleinTokens.encode(j.prompt), j.seed, 8, w, h, src?.let { guidePixels(it, w, h) }, p)
-            } else Engine.kleinGenerate(KleinTokens.encode(j.prompt), j.seed, if (Chip.kind == Chip.Kind.ELITE_GEN5) 8 else 4, w, h, src?.let { guidePixels(it, w, h) }, p)
+                GpuEngine.kleinGenerate(ctx, KleinTokens.encode(j.prompt), j.seed, plan, w, h, src?.let { guidePixels(it, w, h) }, p, loras)
+            } else { ai(); Engine.kleinGenerate(KleinTokens.encode(j.prompt), j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) }, p) }
             "krea" -> {
                 if (src != null) error("Krea only draws from text: clear the picture to edit")
                 if (GpuEngine.useForKrea(ctx)) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     KreaTokens.init(GpuEngine.kreaDir(ctx))   // the graphics download carries its own word list
-                    GpuEngine.kreaGenerate(ctx, KreaTokens.encode(j.prompt), j.seed, w, h, p)
-                } else Engine.kreaGenerate(KreaTokens.encode(j.prompt), j.seed, w, h, p)
+                    GpuEngine.kreaGenerate(ctx, KreaTokens.encode(j.prompt), j.seed, w, h, plan, p, loras)
+                } else { ai(); Engine.kreaGenerate(KreaTokens.encode(j.prompt), j.seed, w, h, p) }
             }
             else -> if (GpuEngine.useForAnima(ctx)) {
                 if (src != null) error("Guide pictures need Anima on the AI chip")
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 Tokens.init(GpuEngine.animaDir(ctx))   // the graphics download carries its own word lists
                 val t = Tokens.encode(j.prompt)
-                GpuEngine.animaGenerate(ctx, t.qwen, t.t5, t.t5Weights, j.seed, j.steps, w, h, p)
+                GpuEngine.animaGenerate(ctx, t.qwen, t.t5, t.t5Weights, j.seed, plan, w, h, p, loras)
             } else {
                 val t = Tokens.encode(j.prompt)
-                Engine.generate(t.qwen, t.t5, t.t5Weights, j.seed, j.steps, w, h, src?.let { guidePixels(it, w, h) },
+                ai()
+                Engine.generate(t.qwen, t.t5, t.t5Weights, j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) },
                     j.guideStrength, j.guideEnd, null, p)
             }
         } ?: error(Engine.lastError())
@@ -114,7 +125,7 @@ object Drawer {
         // the gallery's Edits filter: a picture made from another one by an editing model (Anima's guide picture only
         // guides the layout, so that drawing stays a Picture)
         val kind = if (j.sourceFile != null && j.model in setOf("klein", "qwen", "fibo")) "edit" else "picture"
-        val entry = Gallery.save(ctx, bmp, j.prompt, j.seed, when (j.model) { "anima" -> j.steps; "qwen", "moss", "krea" -> 8; else -> 4 }, ms, kind)
+        val entry = Gallery.save(ctx, bmp, j.prompt, j.seed, plan.steps, ms, kind, j.sampler, j.scheduler, j.loras)
         Result(bmp, entry, ms)
     }
 }

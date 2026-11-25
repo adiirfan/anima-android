@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sampling.h"
+
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -23,6 +25,7 @@ struct MossResult {
 
 class Moss {
 public:
+    samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: the model's own)
     ~Moss();
     bool init(const std::string& dir, const std::string& libDir, std::string* err);
     // cond: nc rows of 4096 (the prompt), unc: nu rows (the empty prompt), both at most 256 rows; in the 8-step

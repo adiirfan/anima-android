@@ -241,34 +241,47 @@ KleinResult KleinPipeline::generate(const KleinRequest& req, const std::function
     std::mt19937_64 rng(req.seed);
     std::normal_distribution<float> nd(0.f, 1.f);
     for (auto& v : lat) v = nd(rng);                 // sigma starts at 1: the latent is the noise itself
-    std::vector<float> sig = sigmas(req.steps, Li);
+    std::vector<float> own = sigmas(req.steps, Li);
+    std::vector<double> sig = samp::levels(req.sampling, std::vector<double>(own.begin(), own.end() - 1));
+    if (sig[0] != 1.0) for (auto& v : lat) v *= (float)sig[0];   // a schedule that starts below full noise
     auto done = [&](int k) { if (k >= resident()) part_[k].release(); };
-    for (int i = 0; i < req.steps; i++) {
-        float s = sig[i], sn = sig[i + 1];
-        temb(s, te.data());
+    std::normal_distribution<float> nd2(0.f, 1.f);   // fresh noise for euler_ancestral / lcm / er_sde: the seed's stream
+    samp::Hooks hk;
+    hk.erSdeFirst = req.sampling.erFirst;
+    hk.noise = [&](std::vector<float>& n) { for (auto& v : n) v = nd2(rng); };
+    hk.progress = progress;
+    hk.eval = [&](const std::vector<float>& at, double sd, int call, std::vector<float>& v) {
+        temb((float)sd, te.data());
         for (int j = 0; j < Li; j++)
-            for (int c = 0; c < C; c++) img[(size_t)j * C + c] = lat[(size_t)c * Li + j];
-        if (!loadPart(0, &err)) return res;
+            for (int c = 0; c < C; c++) img[(size_t)j * C + c] = at[(size_t)c * Li + j];
+        if (!loadPart(0, &err)) return false;
         if (!runNamed(part_[0], {{"img", img.data()}, {"t9", taps[0].data()}, {"t18", taps[1].data()}, {"t27", taps[2].data()},
                                  {"temb", te.data()}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                      {{"x", x.data()}, {"ms", ms.data()}, {"mf", mf.data()}}, &err)) return res;
-        if (i == 0) { dump("img0", img); dump("x0", x); dump("ms", ms); dump("mf", mf); dump("lat0", lat); }
+                      {{"x", x.data()}, {"ms", ms.data()}, {"mf", mf.data()}}, &err)) return false;
+        if (call == 0) { dump("img0", img); dump("x0", x); dump("ms", ms); dump("mf", mf); dump("lat0", lat); }
         done(0);
         for (int k = 1; k <= 2; k++) {
-            if (!loadPart(k, &err)) return res;
+            if (!loadPart(k, &err)) return false;
             if (!runNamed(part_[k], {{"x", x.data()}, {"ms", ms.data()}, {"mf", mf.data()}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                          {{"x_out", x2.data()}}, &err)) return res;
+                          {{"x_out", x2.data()}}, &err)) return false;
             done(k);
             std::swap(x, x2);
         }
-        if (!loadPart(3, &err)) return res;
+        if (!loadPart(3, &err)) return false;
         if (!runNamed(part_[3], {{"x", x.data()}, {"ms", ms.data()}, {"mf", mf.data()}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                      {{"out", out.data()}}, &err)) return res;
+                      {{"out", out.data()}}, &err)) return false;
         done(3);
-        if (i == 0) dump("out0", out);
+        if (call == 0) dump("out0", out);
         for (int j = 0; j < Li; j++)
-            for (int c = 0; c < C; c++) lat[(size_t)c * Li + j] += (sn - s) * out[(size_t)j * C + c];  // Euler, flow velocity
-        progress(i + 1, req.steps);
+            for (int c = 0; c < C; c++) v[(size_t)c * Li + j] = out[(size_t)j * C + c];
+        return true;
+    };
+    {
+        std::string e2;
+        if (!samp::run(req.sampling.kind < 0 ? samp::EULER : req.sampling.kind, sig, lat, hk, &e2)) {
+            if (err.empty()) err = e2;
+            return res;
+        }
     }
     dump("latN", lat);
     double t3 = nowMs();

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "qnn_runner.h"
+#include "sampling.h"
 
 // FLUX.2 [klein] 4B on the neural unit: Qwen3-4B prompt reader in three pieces (text0-2.bin, the hidden states
 // after 9 / 18 / 27 layers), the drawing model in four pieces (part0-3.bin, graphs s<W>x<H> for a new picture and
@@ -17,6 +18,7 @@ struct KleinRequest {
     int steps = 4;
     int width = 512, height = 512;
     std::vector<uint32_t> edit;    // optional width*height ARGB picture to edit; empty = new picture
+    samp::Choice sampling;         // sampler and noise levels (default: Euler along sigmas(steps, tokens))
 };
 
 struct KleinResult {

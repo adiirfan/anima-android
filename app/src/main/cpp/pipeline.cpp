@@ -295,46 +295,62 @@ GenResult Pipeline::generate(const GenRequest& req, const std::function<void(int
 
     const size_t NL = (size_t)16 * (Hh / 8) * (W / 8);
     std::vector<float> lat(NL);
-    std::vector<float> sig = sigmas(req.steps);
+    std::vector<float> own = sigmas(req.steps);
+    std::vector<double> sig = samp::levels(req.sampling, std::vector<double>(own.begin(), own.end() - 1));
+    const int steps = (int)sig.size() - 1;
     if (req.noise.size() == NL) {
-        for (size_t i = 0; i < NL; i++) lat[i] = req.noise[i] * sig[0];
+        for (size_t i = 0; i < NL; i++) lat[i] = req.noise[i] * (float)sig[0];
     } else {
         std::mt19937_64 rng(req.seed);
         std::normal_distribution<float> nd(0.f, 1.f);
-        for (size_t i = 0; i < NL; i++) lat[i] = nd(rng) * sig[0];
+        for (size_t i = 0; i < NL; i++) lat[i] = nd(rng) * (float)sig[0];
     }
     std::vector<float> x((size_t)L * 68), emb(D), h((size_t)L * D), h2((size_t)L * D), embN(D), lora(3 * D),
-        out((size_t)L * 64), v(NL), st(1);
+        out((size_t)L * 64), st(1);
     const float cut = percentToSigma(req.guideEnd);
-    for (int i = 0; i < req.steps; i++) {
-        float s = sig[i], sn = sig[i + 1];
+    // fresh noise for the samplers that add some (euler_ancestral, lcm, er_sde): the seed's stream after the start
+    std::mt19937_64 rng2(req.seed ^ 0x9E3779B97F4A7C15ull);
+    std::normal_distribution<float> nd2(0.f, 1.f);
+    samp::Hooks hk;
+    hk.erSdeFirst = req.sampling.erFirst;
+    hk.noise = [&](std::vector<float>& n) { for (auto& v : n) v = nd2(rng2); };
+    hk.progress = progress;
+    hk.eval = [&](const std::vector<float>& at, double sd, int, std::vector<float>& v) {
+        const float s = (float)sd;
         sinusoid(s, emb.data());
-        patchify(lat.data(), x.data(), hp, wp);
+        patchify(at.data(), x.data(), hp, wp);
         // Strength 0 gives exactly the plain picture, so steps outside the guide's part simply pass 0.
         st[0] = !req.guide.empty() && s >= cut - 1e-6f ? req.guideStrength : 0.f;
         // In the low memory modes the pieces past resident() are loaded just for their turn and freed again.
         auto done = [&](int k) { if (k >= resident()) part_[k].release(); };
-        if (!loadPart(0, &err)) return res;
+        if (!loadPart(0, &err)) return false;
         if (!runNamed(part_[0], {{"x", x.data()}, {"emb", emb.data()}, {"ctx", ctx.data()}, {"cemb", cemb.data()}, {"st", st.data()}},
-                      {{"x_out", h.data()}, {"emb_out", embN.data()}, {"lora_out", lora.data()}}, &err)) return res;
+                      {{"x_out", h.data()}, {"emb_out", embN.data()}, {"lora_out", lora.data()}}, &err)) return false;
         done(0);
         for (int k = 1; k <= 2; k++) {
-            if (!loadPart(k, &err)) return res;
+            if (!loadPart(k, &err)) return false;
             if (!runNamed(part_[k], {{"x", h.data()}, {"emb", embN.data()}, {"lora", lora.data()}, {"ctx", ctx.data()},
                                      {"cemb", cemb.data()}, {"st", st.data()}},
-                          {{"x_out", h2.data()}}, &err)) return res;
+                          {{"x_out", h2.data()}}, &err)) return false;
             done(k);
             std::swap(h, h2);
         }
-        if (!loadPart(3, &err)) return res;
+        if (!loadPart(3, &err)) return false;
         if (!runNamed(part_[3], {{"x", h.data()}, {"emb", embN.data()}, {"lora", lora.data()}, {"ctx", ctx.data()},
                                  {"cemb", cemb.data()}, {"st", st.data()}},
-                      {{"out", out.data()}}, &err)) return res;
+                      {{"out", out.data()}}, &err)) return false;
         done(3);
         unpatchify(out.data(), v.data(), hp, wp);
-        for (size_t k = 0; k < NL; k++) lat[k] += (sn - s) * v[k];  // Euler on the flow velocity
-        progress(i + 1, req.steps);
+        return true;
+    };
+    {
+        std::string e2;
+        if (!samp::run(req.sampling.kind < 0 ? samp::EULER : req.sampling.kind, sig, lat, hk, &e2)) {
+            if (err.empty()) err = e2;
+            return res;
+        }
     }
+    (void)steps;
     double t3 = nowMs();
     res.msDraw = t3 - t2;
 

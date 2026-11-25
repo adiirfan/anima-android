@@ -169,8 +169,8 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
         fclose(f);
     }
     if (sig.empty()) sig = {1.0, 0.904531, 0.759511, 0.512844};
-    const int STEPS = (int)sig.size();
-    sig.push_back(0);
+    sig = samp::levels(sampling, sig);
+    const int STEPS = (int)sig.size() - 1;
     if (progress) progress(0, STEPS);
 
     const int n = (int)ids.size();
@@ -324,28 +324,40 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
     std::mt19937_64 rng(seed);
     std::normal_distribution<float> nd(0.f, 1.f);
     for (auto& v : z) v = nd(rng);
+    if (sig[0] != 1.0) for (auto& v : z) v *= (float)sig[0];   // a schedule that starts below full noise
     std::vector<std::string> ps;
     for (int k = 0; k < 46; k++) ps.push_back(dir_ + "/fd" + std::to_string(k) + ".bin");
-    for (int i = 0; i < STEPS; i++) {
-        if (progress) progress(i + 1, STEPS);
+    samp::Hooks hk;
+    hk.erSdeFirst = sampling.erFirst;
+    hk.noise = [&](std::vector<float>& n) { for (auto& v : n) v = nd(rng); };
+    hk.eval = [&](const std::vector<float>& at, double sd, int call, std::vector<float>& out) {
+        if (progress) progress(std::min(call + 1, STEPS), STEPS);
         auto* lat = (_Float16*)bufs_["lat"].p;
-        for (size_t k = 0; k < z.size(); k++) lat[k] = (_Float16)z[k];
+        for (size_t k = 0; k < at.size(); k++) lat[k] = (_Float16)at[k];
         auto* ts = (_Float16*)bufs_["ts"].p;
         for (int k = 0; k < 128; k++) {
-            double a = sig[i] * 1000.0 * std::exp(-std::log(10000.0) * k / 128.0);
+            double a = sd * 1000.0 * std::exp(-std::log(10000.0) * k / 128.0);
             ts[k] = (_Float16)std::cos(a); ts[128 + k] = (_Float16)std::sin(a);
         }
-        if (i > 0) memcpy(bufs_["xg0"].p, xg0.data(), xg0.size() * 2);
+        if (call > 0) memcpy(bufs_["xg0"].p, xg0.data(), xg0.size() * 2);
         auto run = [](QnnCtx& c, std::string* e) { return c.exec(c.graphs()[0], e); };
         // blocks 2-45 hold two versions: f<k> (the whole block, also keeps the gist and edit-picture keys/values
-        // kgc/vgc/krc/vrc<k>) for step 1, and c<k> (only the picture rows, reusing those) for the later steps,
-        // about a third faster. Only the one needed is loaded; files with one version always run it.
-        const char want = i == 0 ? 'f' : 'c';
+        // kgc/vgc/krc/vrc<k>) for the first model run, and c<k> (only the picture rows, reusing those) for the later
+        // runs, about a third faster. Only the one needed is loaded; files with one version always run it.
+        const char want = call == 0 ? 'f' : 'c';
         auto keep = [want](const std::string& g) { return !g.empty() && g[0] == want; };
         if (!pipeline(ps, run, &r->msSwapLoad, err, keep)) return false;
-        LOGI("step %d of %d done", i + 1, STEPS);
+        LOGI("model run %d done (sigma %.4f)", call + 1, sd);
         auto* vel = (const _Float16*)bufs_["vel"].p;
-        for (size_t k = 0; k < z.size(); k++) z[k] += (float)(sig[i + 1] - sig[i]) * (float)vel[k];
+        for (size_t k = 0; k < out.size(); k++) out[k] = (float)vel[k];
+        return true;
+    };
+    {
+        std::string e2;
+        if (!samp::run(sampling.kind < 0 ? samp::EULER : sampling.kind, sig, z, hk, &e2)) {
+            if (err->empty()) *err = e2;
+            return false;
+        }
     }
     r->msSteps = nowMs() - t0;
 

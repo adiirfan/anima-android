@@ -266,8 +266,8 @@ class ChatController(ctx: Context) {
                 dst
             }
             val j = Job(jid, System.currentTimeMillis(), a.model, if (drawing == "noctq") drawing else "qwen", a.prompt, Random.nextLong(0, 1_000_000_000),
-                // steps and size are Anima's; Qwen keeps its own
-                if (a.model == "anima") steps else 8, if (a.model == "anima") tier else 0, shape, 1f, 0.5f, src, "chat:$convId")
+                // steps and size are Anima's; the other models keep their own (0 = the usual count)
+                if (a.model == "anima") steps else 0, if (a.model == "anima") tier else 0, shape, 1f, 0.5f, src, "chat:$convId")
             Queue.store.add(j)
             j
         }

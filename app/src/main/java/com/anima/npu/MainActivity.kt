@@ -140,7 +140,17 @@ class CreateState {
     var seed by mutableStateOf(Random.nextLong(0, 1_000_000_000))
     var seedLocked by mutableStateOf(false)  // the user typed a seed: keep it for the next jobs too
     var shownJob by mutableStateOf<String?>(null)  // the finished queue job shown on the Create screen
-    var steps by mutableIntStateOf(8)
+    var steps by mutableIntStateOf(8)   // Anima's steps
+    val otherSteps = androidx.compose.runtime.mutableStateMapOf<String, Int>()   // the other models': absent = usual
+    var sampler by mutableStateOf("")     // a Sampling.SAMPLERS name, "" = the model's own
+    var scheduler by mutableStateOf("")   // a Sampling.SCHEDULERS name, "" = the model's own
+    /** Each model's LoRAs, in the order chosen (at most MAX_LORAS): a model keeps its own set when switching. */
+    val lorasFor = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.runtime.snapshots.SnapshotStateList<LoraUse>>()
+    fun loras(m: String = model) = lorasFor.getOrPut(m) { androidx.compose.runtime.mutableStateListOf() }
+    /** The set a job for [m] carries: none for a model that takes no LoRAs. */
+    fun jobLoras(m: String = model): List<LoraUse> = if (LoraModels.byId(m) == null) emptyList() else lorasFor[m]?.toList() ?: emptyList()
+    /** The step count a job from here carries: Anima's own setting, else the chosen count or 0 for the usual one. */
+    fun jobSteps(m: String = model) = if (m == "anima") steps else otherSteps[m] ?: 0
     var busy by mutableStateOf(false)
     var status by mutableStateOf("")
     var picture by mutableStateOf<Bitmap?>(null)
@@ -187,6 +197,8 @@ fun GifPlayer(uri: Uri, modifier: Modifier = Modifier) {
 // count) must divide by 16 - other counts compile into ~4x slower programs on the neural unit.
 // What each model makes, shown under the size choices (2026-11-24: no time estimates; speed differs too much
 // between phones).
+/** Anima's LoRAs drawn with at once. */
+const val MAX_LORAS = 4
 val SIZE_TIERS = listOf("512" to "", "768" to "")
 const val KLEIN_TIME = "4 steps"
 const val KLEIN_GPU_TIME = "8 steps on the graphics chip"
@@ -248,15 +260,19 @@ class MainActivity : ComponentActivity() {
     private val openUri = mutableStateOf<String?>(null)
 
     // test builds only, when files/test-shortcut exists (made over the cable with run-as): `--es draw <model>
-    // --es prompt "<text>" [--el seed N] [--ei steps N] [--ei tier N] [--es source <file in the queue folder>]` adds one
+    // --es prompt "<text>" [--el seed N] [--ei steps N] [--ei tier N] [--es source <file in the queue folder>]
+    // [--es sampler <name>] [--es scheduler <name>] [--es loras "<file>:<strength>,..."]` adds one
     // picture to the queue, to check every model from the computer
     private fun testDraw(intent: android.content.Intent) {
         if (!BuildConfig.DEBUG || !File(filesDir, "test-shortcut").exists()) return
         val model = intent.getStringExtra("draw") ?: return
         val id = java.util.UUID.randomUUID().toString().take(12)
         Queue.store.add(Job(id, System.currentTimeMillis(), model, "qwen", intent.getStringExtra("prompt") ?: "a cat",
-            intent.getLongExtra("seed", 42L), intent.getIntExtra("steps", 8), intent.getIntExtra("tier", 0), 0,
-            1f, 0.5f, intent.getStringExtra("source"), "create"))
+            intent.getLongExtra("seed", 42L), intent.getIntExtra("steps", if (model == "anima") 8 else 0), intent.getIntExtra("tier", 0), 0,
+            1f, 0.5f, intent.getStringExtra("source"), "create",
+            sampler = intent.getStringExtra("sampler") ?: "", scheduler = intent.getStringExtra("scheduler") ?: "",
+            loras = (intent.getStringExtra("loras") ?: "").split(",").filter { it.isNotBlank() }.map {
+                LoraUse(it.substringBefore(":"), it.substringAfter(":", "1").toFloat()) }))
         QueueService.kick(this)
     }
 
@@ -373,6 +389,7 @@ class MainActivity : ComponentActivity() {
                 var tab by remember { mutableIntStateOf(0) }
                 var open by remember { mutableStateOf<Gallery.Entry?>(null) }
                 var showQueue by remember { mutableStateOf(false) }
+                var showLoras by remember { mutableStateOf(false) }
                 var galleryRefresh by remember { mutableIntStateOf(0) }   // reloads the grid after the side panel changed a picture
                 LaunchedEffect(openUri.value) {
                     val uri = openUri.value ?: return@LaunchedEffect
@@ -392,7 +409,7 @@ class MainActivity : ComponentActivity() {
                 val openMenu: () -> Unit = { navScope.launch { drawer.open() } }
                 // The pages live in a side menu, as in sysmon's phone app, instead of a bar along the bottom that
                 // took a strip of every screen (2026-10-09).
-                fun go(t: Int) { showSetup = false; downloadFor = null; updating = false; showQueue = false; open = null; tab = t; navScope.launch { drawer.close() } }
+                fun go(t: Int) { showSetup = false; downloadFor = null; updating = false; showQueue = false; showLoras = false; open = null; tab = t; navScope.launch { drawer.close() } }
                 val wide = isWide()
                 val paper = LocalPaper.current
                 val menu: @Composable ColumnScope.() -> Unit = {
@@ -412,15 +429,24 @@ class MainActivity : ComponentActivity() {
                                     selectedIconColor = paper.softText, unselectedIconColor = paper.muted,
                                     selectedTextColor = paper.text, unselectedTextColor = paper.muted),
                                 modifier = Modifier.padding(horizontal = 12.dp).testTag("nav-$label"))
-                        val here = downloadFor == null && open == null && !showQueue
+                        val here = downloadFor == null && open == null && !showQueue && !showLoras
                         item("Create", AppIcons.Create, here && tab == 0) { go(0) }
                         item("Chat", AppIcons.Chat, here && tab == 1) { go(1) }
                         item("Gallery", AppIcons.Gallery, here && tab == 2) { go(2) }
+                        item("LoRAs", AppIcons.Loras, showLoras && open == null) { go(0); showLoras = true }
                         item("Queue", AppIcons.Queue, showQueue, badge = waiting) { go(0); showQueue = true }
                         item("Settings", AppIcons.Settings, here && tab == 3) { go(3) }
                 }
                 val useEntry: (Gallery.Entry) -> Unit = { e ->
-                    create.prompt = e.prompt; create.seed = e.seed; if (create.model == "anima") create.steps = e.steps
+                    create.prompt = e.prompt; create.seed = e.seed
+                    if (create.model == "anima") create.steps = e.steps.coerceIn(1, Sampling.MAX_STEPS)
+                    else if (e.steps > 0) create.otherSteps[create.model] = e.steps.coerceIn(1, Sampling.MAX_STEPS)
+                    create.sampler = e.sampler; create.scheduler = e.scheduler
+                    // the picture's LoRAs, those filed under the model now chosen (the gallery does not keep the model)
+                    if (LoraModels.byId(create.model) != null) {
+                        val mine = Loras.forModel(ctx, create.model).map { it.file }.toSet()
+                        create.loras().apply { clear(); addAll(e.loras.filter { it.name in mine }.take(MAX_LORAS)) }
+                    }
                     sizeIndex(e.width, e.height)?.let { (t, k) -> create.tier = t; create.shape = k }
                     open = null; tab = 0
                 }
@@ -469,6 +495,7 @@ class MainActivity : ComponentActivity() {
                                 ) }
                             }
                             showQueue && open == null -> Readable { QueueScreen(onOpen = { open = it }, onBack = { showQueue = false }) }
+                            showLoras && open == null -> Readable { Column { ChatBar(openMenu, "LoRAs"); LorasScreen() } }
                             // unfolded, a picture opened from the gallery shows in a panel beside the grid (below)
                             open != null && !(isWide() && tab == 2 && !showQueue) -> Detail(open!!, onBack = { open = null; galleryRefresh++ }, onUse = useEntry)
                             tab == 0 -> Column {
@@ -489,7 +516,8 @@ class MainActivity : ComponentActivity() {
                                         prefs.edit().putString("model", id).putString("qwenDrawing", create.qwenDrawing).apply()
                                     },
                                     onSize = { prefs.edit().putInt("tier", create.tier).putInt("shape", create.shape).apply() },
-                                    onQueue = { showQueue = true }, onOpen = { open = it }, onSeeAll = { go(2) }) { m ->
+                                    onQueue = { showQueue = true }, onOpen = { open = it }, onSeeAll = { go(2) },
+                                    onLoras = { showLoras = true }) { m ->
                                     create.memoryMode = m
                                     prefs.edit().putInt("memoryMode", m).apply()
                                     Engines.setMemoryMode(m)
@@ -514,7 +542,7 @@ class MainActivity : ComponentActivity() {
                 if (wide) Row(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                     val qTick by Queue.store.changed.collectAsState()
                     val waiting = remember(qTick) { Queue.store.waitingCount() }
-                    val here = downloadFor == null && open == null && !showQueue
+                    val here = downloadFor == null && open == null && !showQueue && !showLoras
                     NavigationRail(Modifier.safeDrawingPadding(), containerColor = paper.background,
                         header = { Spacer(Modifier.height(10.dp)); AppMark(); Spacer(Modifier.height(10.dp)) }) {
                         @Composable fun rail(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean,
@@ -529,6 +557,7 @@ class MainActivity : ComponentActivity() {
                         rail("Create", AppIcons.Create, here && tab == 0) { go(0) }
                         rail("Chat", AppIcons.Chat, here && tab == 1) { go(1) }
                         rail("Gallery", AppIcons.Gallery, here && tab == 2) { go(2) }
+                        rail("LoRAs", AppIcons.Loras, showLoras && open == null) { go(0); showLoras = true }
                         rail("Queue", AppIcons.Queue, showQueue, badge = waiting) { go(0); showQueue = true }
                         rail("Settings", AppIcons.Settings, here && tab == 3) { go(3) }
                     }
@@ -574,7 +603,8 @@ fun Create(
     modelLabel: String,
     installed: Boolean, animaInstalled: Boolean, onChangeModel: () -> Unit, onDownload: () -> Unit,
     updateBytes: Long, onUpdate: () -> Unit, onModel: (String, String?) -> Unit, onSize: () -> Unit,
-    onQueue: () -> Unit, onOpen: (Gallery.Entry) -> Unit = {}, onSeeAll: () -> Unit = {}, onMemoryMode: (Int) -> Unit,
+    onQueue: () -> Unit, onOpen: (Gallery.Entry) -> Unit = {}, onSeeAll: () -> Unit = {}, onLoras: () -> Unit = {},
+    onMemoryMode: (Int) -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = s.work  // outlives this screen: a tab switch must not drop a picture being drawn
@@ -698,6 +728,49 @@ fun Create(
                         Note("Less of the drawing keeps the pose but lets the prompt change clothes and details.")
                     }
                 }
+                // LoRAs (up to 4 per model, each model its own set), picked from the ones filed under this model on
+                // the LoRAs page; drawn on the graphics chip only (Loras.refusal)
+                if (LoraModels.byId(s.model) != null) {
+                    val spec = LoraModels.byId(s.model)!!
+                    val set = s.loras()
+                    val loraGpu = remember(s.model, installed) { GpuEngine.usesGpu(ctx, s.model) }
+                    val canDraw = loraGpu && spec.ready
+                    set.forEachIndexed { i, u ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(Loras.title(ctx, u.name), Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Note("×%.2f".format(u.strength))
+                            IconButton(onClick = { set.removeAt(i) }, enabled = !s.busy) {
+                                Icon(AppIcons.Close, "Remove ${Loras.title(ctx, u.name)}", tint = p.muted)
+                            }
+                        }
+                        Slider(u.strength, { v -> set[i] = set[i].copy(strength = Math.round(v * 20) / 20f) }, valueRange = 0f..2f,
+                            enabled = !s.busy && canDraw, modifier = Modifier.testTag("lora-strength-$i"))
+                    }
+                    var loraMenu by remember { mutableStateOf(false) }
+                    var loraList by remember { mutableStateOf<List<Loras.LoraInfo>>(emptyList()) }
+                    if (set.size < MAX_LORAS) Box(Modifier.testTag("lora-button")) {
+                        DashedButton(if (set.isEmpty()) "LoRA" else "Add LoRA", AppIcons.Add, enabled = !s.busy && canDraw) {
+                            scope.launch {
+                                loraList = withContext(Dispatchers.IO) { Loras.forModel(ctx, spec.id) }
+                                loraMenu = true
+                            }
+                        }
+                        val free = loraList.filter { i -> set.none { it.name == i.file } }
+                        DropdownMenu(loraMenu, { loraMenu = false }) {
+                            free.forEach { i ->
+                                DropdownMenuItem(text = { Text(i.title) }, onClick = { loraMenu = false; set.add(LoraUse(i.file, 1f)) })
+                            }
+                            DropdownMenuItem(text = { Text("Manage LoRAs…") }, modifier = Modifier.testTag("lora-manage"),
+                                onClick = { loraMenu = false; onLoras() })
+                        }
+                    }
+                    when {
+                        !loraGpu -> Note("LoRAs need ${spec.title} on the graphics chip. You can switch it on the models page.")
+                        !spec.ready -> Note("LoRAs for ${spec.title} are coming: they can be added on the LoRAs page but not drawn with yet.")
+                        set.isEmpty() -> Note("Optional: style or character add-ons made for ${spec.title}, up to $MAX_LORAS at once. Add the files on the LoRAs page.")
+                    }
+                }
             }
         }
 
@@ -712,6 +785,11 @@ fun Create(
             krea -> KREA_TIME
             qwen -> if (s.qwenDrawing == "noctq") NOCTQ_TIME else QWEN_TIME; else -> SIZE_TIERS[s.tier].second }
         val myTask = Installer.task(ModelStore.byId(s.model).active(ctx).id)?.takeIf { it.running }
+        // steps, sampler and schedule: the model's usual ones unless changed here (Sampling, DrawSettings)
+        val usual = remember(s.model, s.qwenDrawing, installed) { DrawSettings.usual(ctx, s.model, s.qwenDrawing) }
+        val fixedSteps = remember(s.model, installed) { DrawSettings.fixedSteps(ctx, s.model) }
+        val stepsNow = if (anima) s.steps else s.otherSteps[s.model] ?: usual.steps
+        val changed = stepsNow != usual.steps || s.sampler.isNotEmpty() || s.scheduler.isNotEmpty()
         PaperCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp)) {
             if (!big) Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Shape", fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -724,12 +802,14 @@ fun Create(
                     Text("Size", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     PillChoices(SIZE_TIERS.map { it.first }, s.tier, enabled = !s.busy) { s.tier = it; onSize() }
                 }
-                Note(listOf("$pw×$ph", time).filter { it.isNotEmpty() }.joinToString(" · "))
+                // the step count as set below, not the model's usual one
+                Note(listOf("$pw×$ph", time.replace(Regex("\\d+ steps"), "$stepsNow steps")).filter { it.isNotEmpty() }.joinToString(" · "))
             }
             HorizontalDivider(color = p.divider)
             PaperRow(Modifier.clickable { s.advanced = !s.advanced }, divider = s.advanced) {
                 Text("Steps, seed and memory", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(if (anima) "${s.steps} steps" else "seed ${s.seed}", fontSize = 13.sp, color = p.muted, maxLines = 1)
+                Text("$stepsNow steps" + (if (s.sampler.isNotEmpty()) " · ${s.sampler}" else "") + (if (s.scheduler.isNotEmpty()) " · ${s.scheduler}" else ""),
+                    fontSize = 13.sp, color = p.muted, maxLines = 1)
                 Icon(AppIcons.Chevron, null, Modifier.rotate(if (s.advanced) 90f else 0f), tint = p.muted)
             }
             if (s.advanced) Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -741,9 +821,38 @@ fun Create(
                     )
                     Pill("New seed", enabled = !s.busy) { s.seed = Random.nextLong(0, 1_000_000_000); s.seedLocked = false }
                 }
-                if (anima) {
-                    Text("Steps (fewer is faster, 8 is the full quality)", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    PillChoices(listOf("4", "6", "8"), listOf(4, 6, 8).indexOf(s.steps), enabled = !s.busy) { s.steps = listOf(4, 6, 8)[it] }
+                Text("Steps: $stepsNow", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Slider(stepsNow.toFloat(), { v ->
+                    val n = (v + 0.5f).toInt().coerceIn(1, Sampling.MAX_STEPS)
+                    if (anima) s.steps = n else if (n == usual.steps) s.otherSteps.remove(s.model) else s.otherSteps[s.model] = n
+                }, valueRange = 1f..Sampling.MAX_STEPS.toFloat(), steps = Sampling.MAX_STEPS - 2, enabled = !s.busy && !fixedSteps,
+                    modifier = Modifier.testTag("steps-slider"))
+                Note(if (fixedSteps) "This Krea download only has its own 8 steps. Update Krea on the models page to change steps or the schedule."
+                    else if (anima) "Fewer is faster; 8 is the full quality."
+                    else "${ModelStore.byId(s.model).title} is made for ${usual.steps} steps. Other counts change the time and can look worse.")
+                @Composable fun Menu(title: String, current: String, options: List<String>, tag: String, enabled: Boolean, pick: (String) -> Unit) {
+                    var open by remember { mutableStateOf(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Box {
+                            Pill("$current  ▾", enabled = enabled, modifier = Modifier.testTag(tag)) { open = true }
+                            DropdownMenu(open, { open = false }) {
+                                options.forEach { o -> DropdownMenuItem(text = { Text(o) }, onClick = { open = false; pick(o) }) }
+                            }
+                        }
+                    }
+                }
+                val usualSampler = "${usual.sampler} (usual)"
+                Menu("Sampler", if (s.sampler.isEmpty()) usualSampler else s.sampler,
+                    listOf(usualSampler) + Sampling.SAMPLERS.filter { it != usual.sampler }, "sampler-menu", !s.busy) {
+                    s.sampler = if (it == usualSampler) "" else it }
+                Menu("Schedule", if (s.scheduler.isEmpty()) "usual" else s.scheduler, listOf("usual") + Sampling.SCHEDULERS,
+                    "scheduler-menu", !s.busy && !fixedSteps) { s.scheduler = if (it == "usual") "" else it }
+                if (s.sampler == "heun") Note("Heun runs the model twice per step, so it takes about twice as long.")
+                if (changed) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Note("Not the model's usual settings: pictures can come out worse.", ); Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { if (anima) s.steps = usual.steps else s.otherSteps.remove(s.model); s.sampler = ""; s.scheduler = "" },
+                        enabled = !s.busy) { Text("Usual") }
                 }
                 if (!big) {
                     Text("Memory use", fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -1030,7 +1139,10 @@ fun Detail(e0: Gallery.Entry, onBack: () -> Unit, onUse: (Gallery.Entry) -> Unit
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!wide) { TextButton(onClick = onBack) { Text(if (panel) "Close" else "‹ Back") }; picture() } else Spacer(Modifier.height(40.dp))
         Text(e.prompt)
-        Text("seed ${e.seed} · ${e.steps} steps · ${e.width}×${e.height}", style = MaterialTheme.typography.bodySmall)
+        Text(listOf("seed ${e.seed}", "${e.steps} steps", e.sampler, e.scheduler,
+            if (e.loras.isEmpty()) "" else "LoRA " + e.loras.joinToString { "${Loras.title(ctx, it.name)} ×%.2f".format(it.strength) },
+            "${e.width}×${e.height}").filter { it.isNotEmpty() }
+            .joinToString(" · "), style = MaterialTheme.typography.bodySmall)
         // wraps onto a second line when the column is too narrow for all three (the unfolded side panel)
         @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),

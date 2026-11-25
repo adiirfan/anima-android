@@ -280,7 +280,7 @@ bool QwenImage::init(const std::string& dir, const std::string& libDir, std::str
 
 bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, int H, QimgResult* r, std::string* err,
                          const uint8_t* editRgb, const std::function<void(int, int)>& progress) {
-    if (progress) progress(0, (int)schedule(draw_, 256).size());
+    if (progress) progress(0, sampling.sig.empty() ? (int)schedule(draw_, 256).size() : (int)sampling.sig.size());
     const bool edit = editRgb != nullptr;
     const int TR = edit ? TE : T;                // reader rows
     int n = (int)ids.size();
@@ -543,16 +543,19 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
     // for the same seed, so the phone's picture can be compared with ComfyUI's directly.
     if (const char* nf = getenv("QIMG_NOISE"))
         if (FILE* f = fopen(nf, "rb")) { size_t got = fread(z.data(), 4, z.size(), f); fclose(f); LOGI("noise from %s (%zu values)", nf, got); }
-    std::vector<double> sig = schedule(draw_, N);
-    const int S = (int)sig.size();
-    sig.push_back(0);
-    for (int i = 0; i < S; i++) {
-        if (progress) progress(i + 1, S);
+    std::vector<double> sig = samp::levels(sampling, schedule(draw_, N));
+    if (sig[0] != 1.0) for (auto& v : z) v *= (float)sig[0];   // a schedule that starts below full noise
+    const int S = (int)sig.size() - 1;
+    samp::Hooks hk;
+    hk.erSdeFirst = sampling.erFirst;
+    hk.noise = [&](std::vector<float>& n) { for (auto& v : n) v = nd(rng); };
+    hk.eval = [&](const std::vector<float>& at, double sd, int call, std::vector<float>& out) {
+        if (progress) progress(std::min(call + 1, S), S);
         auto* lat = (_Float16*)bufs_["lat"].p;
-        for (size_t k = 0; k < z.size(); k++) lat[k] = (_Float16)z[k];
+        for (size_t k = 0; k < at.size(); k++) lat[k] = (_Float16)at[k];
         auto* ts = (_Float16*)bufs_["ts"].p;
         for (int k = 0; k < 128; k++) {
-            double a = sig[i] * 1000.0 * std::exp(-std::log(10000.0) * k / 128.0);
+            double a = sd * 1000.0 * std::exp(-std::log(10000.0) * k / 128.0);
             ts[k] = (_Float16)std::cos(a); ts[128 + k] = (_Float16)std::sin(a);
         }
         if (swap_) {
@@ -579,10 +582,18 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
                 if (!cg.first->exec(*cg.second, err)) return false;
             }
         }
-        LOGI("step %d of %d done", i + 1, S);
-        if (i == 0) for (const char* n : {"lat", "ts", "pi", "kb", "x1", "mods", "x16", "x17", "x18", "x20", "x24", "x28", "x31", "vel"}) if (bufs_.count(n)) dumpRaw(n, bufs_[n].p, bufs_[n].bytes);
+        LOGI("model run %d done (sigma %.4f)", call + 1, sd);
+        if (call == 0) for (const char* n : {"lat", "ts", "pi", "kb", "x1", "mods", "x16", "x17", "x18", "x20", "x24", "x28", "x31", "vel"}) if (bufs_.count(n)) dumpRaw(n, bufs_[n].p, bufs_[n].bytes);
         auto* vel = (const _Float16*)bufs_["vel"].p;
-        for (size_t k = 0; k < z.size(); k++) z[k] += (float)(sig[i + 1] - sig[i]) * (float)vel[k];
+        for (size_t k = 0; k < out.size(); k++) out[k] = (float)vel[k];
+        return true;
+    };
+    {
+        std::string e2;
+        if (!samp::run(sampling.kind < 0 ? samp::EULER : sampling.kind, sig, z, hk, &e2)) {
+            if (err->empty()) *err = e2;
+            return false;
+        }
     }
     r->msSteps = nowMs() - t3;
     if (getenv("QIMG_DUMP")) { FILE* f = fopen((std::string(getenv("QIMG_DUMP")) + "/final.f32").c_str(), "wb"); if (f) { fwrite(z.data(), 4, z.size(), f); fclose(f); } }

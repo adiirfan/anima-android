@@ -176,9 +176,8 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
     // step predicts the clean clip and re-noises it with fresh noise to the next level. The old schedule from
     // sigmas.txt (8 levels, plain flow steps) left blocky, smeared patches (2026-11-18); the file is still shipped but
     // no longer read.
-    std::vector<double> sig = {1.0, 0.9375, 0.833333, 0.625};
-    const int STEPS = (int)sig.size();
-    sig.push_back(0);
+    std::vector<double> sig = samp::levels(sampling, {1.0, 0.9375, 0.833333, 0.625});
+    const int STEPS = (int)sig.size() - 1;
     if (n < 1 || n > T) { *err = "prompt too long (more than 512 words)"; return false; }
     if (progress) progress(0, STEPS);
     look_ = -1;   // free memory differs from clip to clip: measured again on the first step
@@ -234,14 +233,35 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
     wanDump(dir_, "rows.f32", rows, (size_t)n * TXT * 4);
     std::vector<std::string> paths;
     for (int k = 0; k < NB; k++) paths.push_back(dir_ + "/w" + std::to_string(k) + ".bin");
-    for (int i = 0; i < STEPS; i++) {
-        if (progress) progress(i + 1, STEPS);
+    if (sig[0] != 1.0)   // a schedule that starts below full noise
+        for (int ch = 0; ch < C; ch++)
+            for (int f = 1; f < F; f++)
+                for (size_t p = 0; p < PLANE; p++) z[zat(ch, f) + p] *= (float)sig[0];
+    samp::Hooks hk;
+    hk.erSdeFirst = sampling.erFirst;
+    // fresh noise in the order the clip was always drawn in (frame, patch row, patch column, dy, dx, channel); the
+    // start frame gets none
+    hk.noise = [&](std::vector<float>& n) {
+        for (int f = 1; f < F; f++)
+            for (int py = 0; py < PH; py++)
+                for (int px = 0; px < PH; px++)
+                    for (int dy = 0; dy < 2; dy++)
+                        for (int dx = 0; dx < 2; dx++)
+                            for (int ch = 0; ch < C; ch++) n[zat(ch, f) + (size_t)(2 * py + dy) * LH + 2 * px + dx] = nd(rng);
+    };
+    // the start frame stays the clean picture
+    hk.hold = [&](std::vector<float>& x) {
+        for (int ch = 0; ch < C; ch++) std::copy(z0.begin() + ch * PLANE, z0.begin() + (ch + 1) * PLANE, x.begin() + zat(ch, 0));
+    };
+    hk.eval = [&](const std::vector<float>& at, double sd, int call, std::vector<float>& out) -> bool {
+        const int i = call;
+        if (progress) progress(std::min(call + 1, STEPS), STEPS);
         // the step's modulation rows: e0 of the start frame's rows at t = 0, the rest at the step's t
         {
             Shm& ts = buf("ts", 2 * 256 * 2, err);
             if (!err->empty()) return false;
             tsRow(0.0, (_Float16*)ts.p);
-            tsRow(sig[i] * 1000.0, (_Float16*)ts.p + 256);
+            tsRow(sd * 1000.0, (_Float16*)ts.p + 256);
             if (!runFile("time.bin", err)) return false;
             auto* e = (const _Float16*)bufs_["e"].p;     // (2, D)
             auto* e0 = (const _Float16*)bufs_["e0"].p;   // (2, 6, D)
@@ -273,7 +293,7 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
                         for (int ch = 0; ch < C; ch++)
                             for (int dy = 0; dy < 2; dy++)
                                 for (int dx = 0; dx < 2; dx++)
-                                    q[rr * C * 4 + ch * 4 + dy * 2 + dx] = (_Float16)z[zat(ch, f) + (size_t)(2 * py + dy) * LH + 2 * px + dx];
+                                    q[rr * C * 4 + ch * 4 + dy * 2 + dx] = (_Float16)at[zat(ch, f) + (size_t)(2 * py + dy) * LH + 2 * px + dx];
                     }
             if (!runFile("emb.bin", err)) return false;
         }
@@ -314,25 +334,29 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
         for (int k = 0; k < NB; k++) if (loads[k].valid()) loads[k].wait();
         if (!ok) return false;
         if (!runFile("head.bin", err)) return false;
-        // velocity rows (dy, dx, channel) -> the predicted clean clip x0 = z - s v, re-noised to the next level
-        // with fresh noise (none after the last step); the start frame stays the clean picture
+        // velocity rows (rows, (dy, dx, channel)) -> the clip's layout
         auto* v = (const _Float16*)bufs_["vel"].p;
-        const float s0 = (float)sig[i], s1 = (float)sig[i + 1];
         if (i == 0) wanDump(dir_, "vel0.f16", v, bufs_["vel"].bytes);
-        for (int f = 1; f < F; f++)
+        for (int f = 0; f < F; f++)
             for (int py = 0; py < PH; py++)
                 for (int px = 0; px < PH; px++) {
                     size_t rr = (size_t)f * N0 + py * PH + px;
                     for (int dy = 0; dy < 2; dy++)
                         for (int dx = 0; dx < 2; dx++)
                             for (int ch = 0; ch < C; ch++)
-                            {
-                                float& zz = z[zat(ch, f) + (size_t)(2 * py + dy) * LH + 2 * px + dx];
-                                const float x0 = zz - s0 * (float)v[rr * C * 4 + (dy * 2 + dx) * C + ch];
-                                zz = s1 > 0 ? (1 - s1) * x0 + s1 * nd(rng) : x0;
-                            }
+                                out[zat(ch, f) + (size_t)(2 * py + dy) * LH + 2 * px + dx] = (float)v[rr * C * 4 + (dy * 2 + dx) * C + ch];
                 }
-        LOGI("step %d of %d done", i + 1, STEPS);
+        LOGI("model run %d done (sigma %.4f)", call + 1, sd);
+        return true;
+    };
+    {
+        // Turbo is a few-step distill: each step predicts the clean clip and re-noises it (lcm). Plain Euler steps
+        // left blocky, smeared patches (2026-11-18).
+        std::string e2;
+        if (!samp::run(sampling.kind < 0 ? samp::LCM : sampling.kind, sig, z, hk, &e2)) {
+            if (err->empty()) *err = e2;
+            return false;
+        }
     }
     r->msSteps = nowMs() - t0;
     wanDump(dir_, "zfinal.f32", z.data(), z.size() * 4);

@@ -643,6 +643,61 @@ __kernel void swiglu16(__read_only image2d_t Y, int N, __write_only image2d_t Z)
     ST8(Z, n, c, convert_half8(g / (1.0f + exp(-g)) * u));
 }
 
+// LoRA (ops.h): the norm in front of an 8-bit layer, written out for the LoRA's own multiply (that layer's rounding
+// pass never stores it). lnmod2 with the model's eps and, when rms, no mean taken out (RMS norm). Launched as lnmod2.
+__kernel void lnmodx(__global const float4 *res, __global const float4 *sh, __global const float4 *sc,
+                     __write_only image2d_t Y, int N, int D, float eps, int rms) {
+    __local float red[LN][16];
+    const int t = get_local_id(0), l = get_local_id(1), n = get_global_id(0);
+    const int D4 = D / 4, nn = min(n, N - 1);
+    float mean = 0.0f;
+    if (!rms) {
+        float4 s = 0;
+        for (int c = l; c < D4; c += LN) s += res[c * N + nn];
+        red[l][t] = s.x + s.y + s.z + s.w;
+        barrier(CLK_LOCAL_MEM_FENCE);
+        float tot = 0;
+        for (int i = 0; i < LN; i++) tot += red[i][t];
+        mean = tot / D;
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
+    float4 v = 0;
+    for (int c = l; c < D4; c += LN) { float4 d = res[c * N + nn] - mean; v = mad(d, d, v); }
+    red[l][t] = v.x + v.y + v.z + v.w;
+    barrier(CLK_LOCAL_MEM_FENCE);
+    float tot = 0;
+    for (int i = 0; i < LN; i++) tot += red[i][t];
+    const float rstd = rsqrt(tot / D + eps);
+    if (n >= N) return;
+    for (int k8 = l; k8 < D / 8; k8 += LN) {
+        const int c = 2 * k8;
+        float4 a = (res[c * N + n] - mean) * rstd * (1.0f + sc[c]) + sh[c];
+        float4 b = (res[(c + 1) * N + n] - mean) * rstd * (1.0f + sc[c + 1]) + sh[c + 1];
+        ST8(Y, n, k8, convert_half8((float8)(a, b)));
+    }
+}
+
+// LoRA: Z = the layer's ending applied to S + L (S: the layer's own multiply, L: the LoRA's; X layout), tokens [n0, n),
+// C8 texel columns of Z. mode 0 plain, 1 GELU, 6 tanh GELU; 4 SwiGLU and 5 MOSS's pair on rows stored as
+// [gate 8][up 8] per 16 (Z then has half the channels). Launch (n - n0, C8).
+__kernel void loraend(__read_only image2d_t S, __read_only image2d_t L, int n0, int n, int mode, int C8,
+                      __write_only image2d_t Z) {
+    const int t = n0 + get_global_id(0), c = get_global_id(1);
+    if (t >= n || c >= C8) return;
+    if (mode == 4 || mode == 5) {
+        const float8 g = convert_float8(LD8(S, t, 2 * c)) + convert_float8(LD8(L, t, 2 * c));
+        const float8 u = convert_float8(LD8(S, t, 2 * c + 1)) + convert_float8(LD8(L, t, 2 * c + 1));
+        const float8 z = mode == 4 ? g / (1.0f + exp(-g)) * u
+                                   : 4.0f * tanh(g * 0.25f) / (1.0f + exp(-g)) * (25.0f * tanh(u * 0.04f));
+        ST8(Z, t, c, convert_half8(z));
+        return;
+    }
+    float8 a = convert_float8(LD8(S, t, c)) + convert_float8(LD8(L, t, c));
+    if (mode == 1) a = 0.5f * a * (1.0f + erf(a * 0.70710678f));
+    else if (mode == 6) a = 0.5f * a * (1.0f + tanh(0.7978845608f * (a + 0.044715f * a * a * a)));
+    ST8(Z, t, c, convert_half8(a));
+}
+
 // res (channel groups first: res[c * N + n]) += rms_norm(A[n]) * w, A an X-layout image (n, c8) of Dm channels.
 // Fibo's norms after a layer's output ("sandwich" norms) with the gate folded into w. One work group of 64 per token:
 // launch (64, rows), local (64, 1), offset the first row on dimension 1.
