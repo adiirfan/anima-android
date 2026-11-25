@@ -186,17 +186,19 @@ class ReleaseCheck {
     /**
      * Fails when a piece of text on screen has been squeezed into a narrow, tall column (a long neighbour in its row
      * took the width: "Change" one letter a line, "Steps, seed and memory" one word a line). Text at least 4
-     * characters long, more than twice as tall as it is wide and taller than three lines.
+     * characters long, three lines tall or more, in a column narrower than a third of the screen and half again as tall as wide (the squeezed title
+     * was 4 lines in a fifth of the width: twice as tall as wide was too loose to see it).
      */
     private fun noSqueezedText(where: String) {
-        val line = (14 * ctx.resources.displayMetrics.scaledDensity).toInt()
+        val line = (18 * ctx.resources.displayMetrics.scaledDensity).toInt()
         for (t in device.findObjects(By.clazz("android.widget.TextView"))) {
             val text = runCatching { t.text }.getOrNull()?.trim() ?: continue
             if (text.length < 4) continue
             val b = runCatching { t.visibleBounds }.getOrNull() ?: continue
             // cut off by the screen's edge while scrolling is not squeezed: only whole pieces of text count
             if (b.top <= 0 || b.bottom >= device.displayHeight - 1) continue
-            if (b.height() > 2 * b.width() && b.height() > 3 * line) fail("$where: \"${text.take(40)}\" is squeezed into a ${b.width()} x ${b.height()} column")
+            // and clearly taller than wide: a short button ("See all") has a tall tap area but is not a column
+            if (b.height() >= 3 * line && b.width() < device.displayWidth / 3 && b.height() * 2 > b.width() * 3) fail("$where: \"${text.take(40)}\" is squeezed into a ${b.width()} x ${b.height()} column")
         }
     }
 
@@ -340,7 +342,9 @@ class ReleaseCheck {
         need(By.res("model-menu"), "the Create page after Back on the Queue page")
         go("Settings"); need(By.text("Model management"), "the Settings page")
         checkWholePage("Settings")
-        for (pg in listOf("Gallery", "Queue")) { go(pg); checkWholePage(pg) }
+        go("Gallery"); checkWholePage("Gallery")
+        go("Queue"); checkWholePage("Queue")
+        device.pressBack()   // the Queue page has no menu button of its own: Back leads off it
         go("Create"); checkWholePage("Create")
     }
 
@@ -362,6 +366,14 @@ class ReleaseCheck {
                 device.waitForIdle()
             }
             checkWholePage("Create with ${c.name}")
+            // a chosen sampler and schedule make the row's summary long ("8 steps · euler_ancestral · simple"): that
+            // squeezed the title, so the page is checked that way too, then put back
+            if (installed(c.id) && !DrawSettings.fixedSteps(ctx, c.id)) {
+                setSampling("euler_ancestral", "simple")
+                checkWholePage("Create with ${c.name}, sampler chosen")
+                scrollTo(By.text("Usual"), "the Usual button").click()
+                scrollTo(By.textContains("(usual)"), "the usual sampler back")   // the page was left at its bottom
+            }
         }
     }
 
