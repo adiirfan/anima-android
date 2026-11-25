@@ -27,4 +27,24 @@ class LookTest {
         assertTrue(Look.isBlack(ThemeMode.BLACK, systemDark = false))
         assertFalse(Look.isBlack(ThemeMode.LIGHT, systemDark = true))
     }
+
+    @Test fun parsesStyle() {
+        assertEquals(AppStyle.HOLO, Look.parseStyle("holo"))
+        assertEquals(AppStyle.PAPER, Look.parseStyle("paper"))
+    }
+
+    @Test fun unknownStyleIsPaper() {
+        assertEquals(AppStyle.PAPER, Look.parseStyle(null))
+        assertEquals(AppStyle.PAPER, Look.parseStyle("x"))
+    }
+
+    @Test fun styleKeyRoundTrips() {
+        AppStyle.values().forEach { assertEquals(it, Look.parseStyle(Look.styleKey(it))) }
+    }
+
+    @Test fun holoFollowsSystemLikePaper() {
+        // brightness comes from the theme choice alone; the style has no say in it
+        assertTrue(Look.isBlack(ThemeMode.PHONE, systemDark = true))
+        assertFalse(Look.isBlack(ThemeMode.PHONE, systemDark = false))
+    }
 }
