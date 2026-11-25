@@ -338,7 +338,7 @@ class ReleaseCheck {
 
     /** Opens "Steps, seed and memory" and sets [sampler], [scheduler] and a step count other than the usual
      *  (the slider tapped near its start: about 5). Returns the step count the page then shows. */
-    private fun setSampling(sampler: String, scheduler: String): Int {
+    private fun setSampling(sampler: String, scheduler: String, avoid: Int = -1): Int {
         // open the panel only when it is closed (a tap on its row closes an open one whose slider is off screen)
         scrollTo(By.text("Steps, seed and memory"), "the steps row")
         if (device.hasObject(By.desc("Show steps settings"))) need(By.text("Steps, seed and memory"), "the steps row").click()
@@ -346,7 +346,12 @@ class ReleaseCheck {
         val b = slider.visibleBounds
         device.click(b.left + (b.width() * 0.09).toInt(), b.centerY())
         Thread.sleep(400)
-        val steps = Regex("Steps: (\\d+)").find(need(By.textStartsWith("Steps: "), "the step count").text)!!.groupValues[1].toInt()
+        var steps = Regex("Steps: (\\d+)").find(need(By.textStartsWith("Steps: "), "the step count").text)!!.groupValues[1].toInt()
+        if (steps == avoid) {   // landed on the model's own count (Fibo's is 4 or 5): a bit further along
+            device.click(b.left + (b.width() * 0.2).toInt(), b.centerY())
+            Thread.sleep(400)
+            steps = Regex("Steps: (\\d+)").find(need(By.textStartsWith("Steps: "), "the step count").text)!!.groupValues[1].toInt()
+        }
         scrollTo(By.res("sampler-menu"), "the sampler menu").click()
         need(By.text(sampler), "$sampler in the sampler menu").click()
         scrollTo(By.res("scheduler-menu"), "the schedule menu").click()
@@ -366,7 +371,7 @@ class ReleaseCheck {
             log("drawing with ${c.name}: euler_ancestral, simple, other steps")
             pickModel(c.name)
             setPrompt("a quiet mountain village at dawn, safe")
-            val steps = setSampling("euler_ancestral", "simple")
+            val steps = setSampling("euler_ancestral", "simple", avoid = DrawSettings.usual(ctx, c.id).steps)
             if (c.id != "anima" && steps == DrawSettings.usual(ctx, c.id).steps) fail("${c.name}: the slider did not change the steps")
             val job = draw(c.id, minutes = 10)
             assertEquals("${c.name}: the job's sampler", "euler_ancestral", job.sampler)
@@ -424,7 +429,7 @@ class ReleaseCheck {
             pickModel(c.name)
             setPrompt(if (id == "wan") "The light shifts slowly and the leaves move in a breeze." else "Make it night with a starry sky, safe")
             choosePicture(By.text(if (device.hasObject(By.text("Change"))) "Change" else "Choose picture"), pic)
-            val steps = setSampling("euler_ancestral", "simple")
+            val steps = setSampling("euler_ancestral", "simple", avoid = DrawSettings.usual(ctx, id).steps)
             if (steps == DrawSettings.usual(ctx, id).steps) fail("${c.name}: the slider did not change the steps")
             val job = if (id == "wan") {
                 val before = Queue.store.all().map { it.id }.toSet()

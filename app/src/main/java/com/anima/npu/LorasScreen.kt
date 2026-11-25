@@ -3,6 +3,8 @@ package com.anima.npu
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,7 +129,7 @@ fun LorasScreen() {
     renaming?.let { i ->
         var t by remember(i.file) { mutableStateOf(i.title) }
         AlertDialog(onDismissRequest = { renaming = null }, title = { Text("Rename LoRA") },
-            text = { OutlinedTextField(t, { t = it }, singleLine = true, modifier = Modifier.testTag("lora-rename-field")) },
+            text = { OutlinedTextField(t, { t = it }, singleLine = true, modifier = Modifier.semantics { testTagsAsResourceId = true }.testTag("lora-rename-field")) },   // a dialog is its own window: its tags need this too
             confirmButton = { TextButton(onClick = {
                 renaming = null
                 scope.launch { withContext(Dispatchers.IO) { Loras.rename(ctx, i.file, t) }; reload() }
