@@ -512,7 +512,7 @@ class MainActivity : ComponentActivity() {
                                 val st = ModelStore.byId(create.model)
                                 val inst = installedOf[st.id]
                                 Create(create, Engines::ensureAnima, Engines::ensureKlein, { Engines.ensureQwen(create.qwenDrawing) },
-                                    modelLabel = st.title + (st.active(ctx).cachedManifest(ctx)?.variants?.firstOrNull { it.id == inst }?.label?.takeIf { it != st.title }?.let { " · $it" } ?: ""),
+                                    modelLabel = st.title + (st.active(ctx).cachedManifest(ctx)?.variants?.firstOrNull { it.id == inst }?.label?.takeIf { it != st.title }?.let { if (it.startsWith(st.title)) it.removePrefix(st.title) else " · $it" } ?: ""),
                                     installed = inst != null, animaInstalled = installed != null,
                                     onChangeModel = { downloadFor = st.id }, onDownload = { downloadFor = st.id },
                                     updateBytes = updateBytesOf[st.id] ?: 0L, onUpdate = { updating = true; downloadFor = st.id },
@@ -880,7 +880,8 @@ fun Create(
                     Note(MEMORY_MODES[s.memoryMode].second)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Note("Model: $modelLabel", ); Spacer(Modifier.weight(1f))
+                    // the name takes what the button leaves: a long name squeezed "Change" to one letter a line
+                    Box(Modifier.weight(1f)) { Note("Model: $modelLabel") }
                     TextButton(onClick = onChangeModel, enabled = !s.busy) { Text("Change") }
                 }
             }
