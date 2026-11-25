@@ -174,7 +174,11 @@ class ReleaseCheck {
             for (k in 0 until n.childCount) n.getChild(k)?.let { walk(it) }
         }
         roots.forEach { walk(it) }
-        best?.performAction(if (dir == Direction.DOWN) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        // older Androids (the XZ3's 10) list no windows to a check that did not ask for them: use the active one
+        if (best == null) ua.rootInActiveWindow?.let { walk(it) }
+        val done = best?.performAction(if (dir == Direction.DOWN) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) ?: false
+        // when that finds nothing or is refused, drag the scrolling area itself, as a finger would
+        if (!done) runCatching { device.findObject(By.scrollable(true))?.scroll(dir, 0.6f) }
         device.waitForIdle()
         Thread.sleep(300)
     }
@@ -296,7 +300,7 @@ class ReleaseCheck {
         assertTrue("the Queue page did not open", poll(5_000) { device.findObject(By.res("model-menu")) == null } == true)
         device.pressBack()   // Back leaves the queue for the page under it, not the app
         need(By.res("model-menu"), "the Create page after Back on the Queue page")
-        go("Settings"); need(By.text("Theme"), "the Settings page")
+        go("Settings"); need(By.text("Model management"), "the Settings page")
     }
 
     @Test fun b_everyModelIsInTheMenu() {
@@ -614,7 +618,7 @@ class ReleaseCheck {
     @Test fun g_themeSwitches() {
         go("Settings")
         for ((label, mode) in listOf("Light" to ThemeMode.LIGHT, "Black" to ThemeMode.BLACK, "Phone" to ThemeMode.PHONE)) {
-            need(By.text(label), "the $label theme").click()
+            scrollTo(By.text(label), "the $label theme").click()
             poll(3_000) { Look.mode == mode }
             assertEquals(mode, Look.mode)
         }
@@ -623,21 +627,21 @@ class ReleaseCheck {
     /** Holo, light and dark: the choice takes, the third button reads "Dark", and every page still opens in it. */
     @Test fun g2_holoStyleSwitches() {
         go("Settings")
-        need(By.text("Holo"), "the Holo style").click()
+        scrollTo(By.text("Holo"), "the Holo style").click()
         poll(3_000) { Look.style == AppStyle.HOLO }
         assertEquals(AppStyle.HOLO, Look.style)
         for ((label, mode) in listOf("Light" to ThemeMode.LIGHT, "Dark" to ThemeMode.BLACK)) {
-            need(By.text(label), "the $label theme under Holo").click()
+            scrollTo(By.text(label), "the $label theme under Holo").click()
             poll(3_000) { Look.mode == mode }
             assertEquals(mode, Look.mode)
             a_everyPageOpens()
-            go("LoRAs"); need(By.text("LoRAs"), "the LoRAs page under Holo")
+            go("LoRAs"); scrollTo(By.text("LoRAs"), "the LoRAs page under Holo")
             go("Settings")
         }
-        need(By.text("Paper"), "the Paper style").click()
+        scrollTo(By.text("Paper"), "the Paper style").click()
         poll(3_000) { Look.style == AppStyle.PAPER }
         assertEquals(AppStyle.PAPER, Look.style)
-        need(By.text("Phone"), "the Phone theme").click()
+        scrollTo(By.text("Phone"), "the Phone theme").click()
     }
 
     /** Checks [f] every 0.3 s for up to [ms]; returns its first answer that is neither null nor false. */
