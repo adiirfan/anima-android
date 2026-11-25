@@ -105,6 +105,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -823,9 +825,12 @@ fun Create(
             }
             HorizontalDivider(color = p.divider)
             PaperRow(Modifier.clickable { s.advanced = !s.advanced }, divider = s.advanced) {
-                Text("Steps, seed and memory", Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                // the title keeps its width; the summary takes what is left and is cut short with "…" (unweighted, a long
+                // summary pushed the title down to one word a line)
+                Text("Steps, seed and memory", fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 Text("$stepsNow steps" + (if (s.sampler.isNotEmpty()) " · ${s.sampler}" else "") + (if (s.scheduler.isNotEmpty()) " · ${s.scheduler}" else ""),
-                    fontSize = 13.sp, color = p.muted, maxLines = 1)
+                    Modifier.weight(1f).padding(start = 12.dp), fontSize = 13.sp, color = p.muted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
                 // says whether it is open, for screen readers and the release check
                 Icon(AppIcons.Chevron, if (s.advanced) "Hide steps settings" else "Show steps settings",
                     Modifier.rotate(if (s.advanced) 90f else 0f), tint = p.muted)

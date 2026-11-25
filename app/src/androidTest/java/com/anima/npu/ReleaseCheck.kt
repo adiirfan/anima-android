@@ -183,6 +183,36 @@ class ReleaseCheck {
         Thread.sleep(300)
     }
 
+    /**
+     * Fails when a piece of text on screen has been squeezed into a narrow, tall column (a long neighbour in its row
+     * took the width: "Change" one letter a line, "Steps, seed and memory" one word a line). Text at least 4
+     * characters long, more than twice as tall as it is wide and taller than three lines.
+     */
+    private fun noSqueezedText(where: String) {
+        val line = (14 * ctx.resources.displayMetrics.scaledDensity).toInt()
+        for (t in device.findObjects(By.clazz("android.widget.TextView"))) {
+            val text = runCatching { t.text }.getOrNull()?.trim() ?: continue
+            if (text.length < 4) continue
+            val b = runCatching { t.visibleBounds }.getOrNull() ?: continue
+            // cut off by the screen's edge while scrolling is not squeezed: only whole pieces of text count
+            if (b.top <= 0 || b.bottom >= device.displayHeight - 1) continue
+            if (b.height() > 2 * b.width() && b.height() > 3 * line) fail("$where: \"${text.take(40)}\" is squeezed into a ${b.width()} x ${b.height()} column")
+        }
+    }
+
+    /** Scrolls a whole page from the top to the bottom, checking every screenful for squeezed text. */
+    private fun checkWholePage(where: String) {
+        toTop()
+        var last = ""
+        repeat(15) {
+            noSqueezedText(where)
+            val now = device.findObjects(By.clazz("android.widget.TextView")).joinToString("|") { runCatching { it.text }.getOrDefault("") }
+            if (now == last) return
+            last = now
+            swipePage(Direction.DOWN)
+        }
+    }
+
     /** Opens the Create page's model menu (from the top of the page), retrying a tap that landed mid-scroll. */
     private fun openMenu() {
         toTop()
@@ -309,6 +339,9 @@ class ReleaseCheck {
         device.pressBack()   // Back leaves the queue for the page under it, not the app
         need(By.res("model-menu"), "the Create page after Back on the Queue page")
         go("Settings"); need(By.text("Model management"), "the Settings page")
+        checkWholePage("Settings")
+        for (pg in listOf("Gallery", "Queue")) { go(pg); checkWholePage(pg) }
+        go("Create"); checkWholePage("Create")
     }
 
     @Test fun b_everyModelIsInTheMenu() {
@@ -322,6 +355,13 @@ class ReleaseCheck {
             pickModel(c.name)
             if (!installed(c.id)) need(By.text("Download…"), "the Download button for ${c.name}")
             else if (c.id !in NEEDS_PICTURE) scrollTo(By.text("Draw"), "the Draw button for ${c.name}")
+            // every model's page, with its steps settings open too, has no squeezed text
+            if (installed(c.id)) {
+                scrollTo(By.desc(java.util.regex.Pattern.compile("(Show|Hide) steps settings")), "the steps row for ${c.name}")
+                device.findObject(By.desc("Show steps settings"))?.click()
+                device.waitForIdle()
+            }
+            checkWholePage("Create with ${c.name}")
         }
     }
 
