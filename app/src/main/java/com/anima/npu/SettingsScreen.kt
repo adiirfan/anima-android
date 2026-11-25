@@ -98,12 +98,20 @@ fun SettingsScreen(onSetup: () -> Unit) {
         SectionLabel("Look")
         PaperCard(padding = PaddingValues(horizontal = 16.dp)) {
             Block {
+                RowTitle("Style")
+                Segmented(listOf("Paper", "Holo"), Look.style.ordinal) { Look.setStyle(ctx, AppStyle.values()[it]) }
+                Note(if (Look.style == AppStyle.HOLO) "The Android 4 look: flat greys and a bright blue." else "Soft pages, round corners.")
+            }
+            HorizontalDivider(color = p.divider)
+            Block {
+                // Holo's dark is near-black, not the pure black of Paper's
+                val dark = if (Look.style == AppStyle.HOLO) "Dark" else "Black"
                 RowTitle("Theme")
-                Segmented(listOf("Phone", "Light", "Black"), Look.mode.ordinal) { Look.set(ctx, ThemeMode.values()[it]) }
+                Segmented(listOf("Phone", "Light", dark), Look.mode.ordinal) { Look.set(ctx, ThemeMode.values()[it]) }
                 Note(when (Look.mode) {
                     ThemeMode.PHONE -> "Follows the phone's dark mode."
                     ThemeMode.LIGHT -> "Always light."
-                    ThemeMode.BLACK -> "Always black."
+                    ThemeMode.BLACK -> "Always ${dark.lowercase()}."
                 })
             }
             HorizontalDivider(color = p.divider)

@@ -55,6 +55,7 @@ class ReleaseCheck {
         // what was there before, so the check removes exactly what it added
         private var prefsBefore: Map<String, *> = emptyMap<String, Any>()
         private var lookBefore = ThemeMode.PHONE
+        private var styleBefore = AppStyle.PAPER
         private var galleryBefore = emptySet<String>()
         private var jobsBefore = emptySet<String>()
         private var chatsBefore = emptySet<String>()
@@ -68,6 +69,7 @@ class ReleaseCheck {
         @BeforeClass @JvmStatic fun start() {
             prefsBefore = prefs().all.toMap()
             lookBefore = Look.mode
+            styleBefore = Look.style
             galleryBefore = Gallery.list(ctx).map { it.uri.toString() }.toSet()
             chatsBefore = chats().list().map { it.id }.toSet()
             Queue.init(ctx)
@@ -80,6 +82,7 @@ class ReleaseCheck {
             runCatching { Queue.store.remove(Queue.store.all().map { it.id }.toSet() - jobsBefore) }
             runCatching { chats().list().map { it.id }.filter { it !in chatsBefore }.forEach { chats().delete(it) } }
             runCatching { Look.set(ctx, lookBefore) }
+            runCatching { Look.setStyle(ctx, styleBefore) }
             val e = prefs().edit().clear()
             for ((k, v) in prefsBefore) when (v) {
                 is String -> e.putString(k, v); is Int -> e.putInt(k, v); is Long -> e.putLong(k, v)
@@ -615,6 +618,26 @@ class ReleaseCheck {
             poll(3_000) { Look.mode == mode }
             assertEquals(mode, Look.mode)
         }
+    }
+
+    /** Holo, light and dark: the choice takes, the third button reads "Dark", and every page still opens in it. */
+    @Test fun g2_holoStyleSwitches() {
+        go("Settings")
+        need(By.text("Holo"), "the Holo style").click()
+        poll(3_000) { Look.style == AppStyle.HOLO }
+        assertEquals(AppStyle.HOLO, Look.style)
+        for ((label, mode) in listOf("Light" to ThemeMode.LIGHT, "Dark" to ThemeMode.BLACK)) {
+            need(By.text(label), "the $label theme under Holo").click()
+            poll(3_000) { Look.mode == mode }
+            assertEquals(mode, Look.mode)
+            a_everyPageOpens()
+            go("LoRAs"); need(By.text("LoRAs"), "the LoRAs page under Holo")
+            go("Settings")
+        }
+        need(By.text("Paper"), "the Paper style").click()
+        poll(3_000) { Look.style == AppStyle.PAPER }
+        assertEquals(AppStyle.PAPER, Look.style)
+        need(By.text("Phone"), "the Phone theme").click()
     }
 
     /** Checks [f] every 0.3 s for up to [ms]; returns its first answer that is neither null nor false. */

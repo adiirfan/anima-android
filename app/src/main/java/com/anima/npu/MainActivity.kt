@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.PaddingValues
@@ -80,7 +82,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.Switch
@@ -428,7 +429,12 @@ class MainActivity : ComponentActivity() {
                                     selectedContainerColor = paper.soft, unselectedContainerColor = Color.Transparent,
                                     selectedIconColor = paper.softText, unselectedIconColor = paper.muted,
                                     selectedTextColor = paper.text, unselectedTextColor = paper.muted),
-                                modifier = Modifier.padding(horizontal = 12.dp).testTag("nav-$label"))
+                                // Holo: square, and the open page marked by a blue bar along its left edge
+                                shape = if (paper.holo) HoloShape else CircleShape,
+                                modifier = Modifier.padding(horizontal = 12.dp).testTag("nav-$label")
+                                    .then(if (paper.holo && selected) Modifier.drawWithContent {
+                                        drawContent(); drawRect(paper.glow, size = androidx.compose.ui.geometry.Size(4.dp.toPx(), size.height))
+                                    } else Modifier))
                         val here = downloadFor == null && open == null && !showQueue && !showLoras
                         item("Create", AppIcons.Create, here && tab == 0) { go(0) }
                         item("Chat", AppIcons.Chat, here && tab == 1) { go(1) }
@@ -565,7 +571,8 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.weight(1f)) { body() }
                 }
                 else ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = open == null, modifier = Modifier.semantics { testTagsAsResourceId = true }, drawerContent = {
-                    ModalDrawerSheet(Modifier.safeDrawingPadding(), drawerContainerColor = paper.background) { menu() }
+                    ModalDrawerSheet(Modifier.safeDrawingPadding(), drawerContainerColor = paper.background,
+                        drawerShape = if (paper.holo) androidx.compose.ui.graphics.RectangleShape else androidx.compose.material3.DrawerDefaults.shape) { menu() }
                 }) { body() }
             }
         }
@@ -645,8 +652,9 @@ fun Create(
         val p = LocalPaper.current
         val modelPicker: @Composable () -> Unit = {
             Box {
-                Pill((choices.firstOrNull { it.id == s.model && (it.drawing == null || it.drawing == s.qwenDrawing) }?.name ?: s.model) + "  ▾",
-                    enabled = !s.busy, modifier = Modifier.testTag("model-menu")) { menu = true }
+                val shown = choices.firstOrNull { it.id == s.model && (it.drawing == null || it.drawing == s.qwenDrawing) }?.name ?: s.model
+                if (p.holo) HoloSpinner(shown, enabled = !s.busy, modifier = Modifier.testTag("model-menu")) { menu = true }
+                else Pill("$shown  ▾", enabled = !s.busy, modifier = Modifier.testTag("model-menu")) { menu = true }
                 DropdownMenu(menu, { menu = false }) {
                     choices.forEach { (id, drawing, name) ->
                         val st = ModelStore.byId(id)
@@ -694,8 +702,9 @@ fun Create(
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     modelPicker()
                 }
-                BasicTextField(s.prompt, { s.prompt = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp).testTag("prompt"), enabled = !s.busy,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, lineHeight = 26.sp, color = p.text, fontFamily = PaperFont),
+                BasicTextField(s.prompt, { s.prompt = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp).holoUnderline().testTag("prompt"), enabled = !s.busy,
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = if (p.holo) 16.sp else 17.sp, lineHeight = if (p.holo) 23.sp else 26.sp,
+                        color = p.text, fontFamily = if (p.holo) FontFamily.SansSerif else PaperFont),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(p.accent))
                 if (qwenSmall) Note("Editing pictures needs the Standard Qwen download (Model: Change).")
                 if (qwenGpu) Note("Qwen on the graphics chip draws from text only: editing pictures needs the AI-chip version.")
@@ -722,9 +731,9 @@ fun Create(
                     if (s.guide == null) Note("Optional: the layout and pose follow it, the prompt decides the rest.")
                     else {
                         Note("How closely to follow it: %.1f".format(s.guideStrength))
-                        Slider(s.guideStrength, { s.guideStrength = (it * 10).toInt() / 10f }, valueRange = 0.2f..1.5f, enabled = !s.busy)
+                        PaperSlider(s.guideStrength, { s.guideStrength = (it * 10).toInt() / 10f }, valueRange = 0.2f..1.5f, enabled = !s.busy)
                         Note("For how much of the drawing: %d%%".format((s.guideEnd * 100).toInt()))
-                        Slider(s.guideEnd, { s.guideEnd = (it * 20).toInt() / 20f }, valueRange = 0.2f..1f, enabled = !s.busy)
+                        PaperSlider(s.guideEnd, { s.guideEnd = (it * 20).toInt() / 20f }, valueRange = 0.2f..1f, enabled = !s.busy)
                         Note("Less of the drawing keeps the pose but lets the prompt change clothes and details.")
                     }
                 }
@@ -744,7 +753,7 @@ fun Create(
                                 Icon(AppIcons.Close, "Remove ${Loras.title(ctx, u.name)}", tint = p.muted)
                             }
                         }
-                        Slider(u.strength, { v -> set[i] = set[i].copy(strength = Math.round(v * 20) / 20f) }, valueRange = 0f..2f,
+                        PaperSlider(u.strength, { v -> set[i] = set[i].copy(strength = Math.round(v * 20) / 20f) }, valueRange = 0f..2f,
                             enabled = !s.busy && canDraw, modifier = Modifier.testTag("lora-strength-$i"))
                     }
                     var loraMenu by remember { mutableStateOf(false) }
@@ -822,7 +831,7 @@ fun Create(
                     Pill("New seed", enabled = !s.busy) { s.seed = Random.nextLong(0, 1_000_000_000); s.seedLocked = false }
                 }
                 Text("Steps: $stepsNow", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Slider(stepsNow.toFloat(), { v ->
+                PaperSlider(stepsNow.toFloat(), { v ->
                     val n = (v + 0.5f).toInt().coerceIn(1, Sampling.MAX_STEPS)
                     if (anima) s.steps = n else if (n == usual.steps) s.otherSteps.remove(s.model) else s.otherSteps[s.model] = n
                 }, valueRange = 1f..Sampling.MAX_STEPS.toFloat(), steps = Sampling.MAX_STEPS - 2, enabled = !s.busy && !fixedSteps,
@@ -1204,4 +1213,5 @@ private fun AppMark() {
 
 /** How many pictures wait in the queue, as a small blue badge. */
 @Composable
-private fun CountBadge(n: Int) = Badge(containerColor = LocalPaper.current.badge, contentColor = Color.White) { Text("$n", style = BadgeNumber.copy(fontSize = 11.sp, lineHeight = 11.sp)) }
+private fun CountBadge(n: Int) = Badge(containerColor = LocalPaper.current.badge,
+    contentColor = if (LocalPaper.current.holo) Color(0xFF101010) else Color.White) { Text("$n", style = BadgeNumber.copy(fontSize = 11.sp, lineHeight = 11.sp)) }

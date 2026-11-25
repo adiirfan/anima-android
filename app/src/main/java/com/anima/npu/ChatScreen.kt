@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -241,12 +242,13 @@ private fun Conversation(chat: ChatController, convId: String?, conv: Conversati
         }
 
         // the composer
+        val box = if (LocalPaper.current.holo) HoloShape else RoundedCornerShape(26.dp)
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp)).background(LocalPaper.current.card)
-            .border(1.dp, LocalPaper.current.line, RoundedCornerShape(26.dp))
+            .clip(box).background(LocalPaper.current.card)
+            .border(1.dp, LocalPaper.current.line, box)
             .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 8.dp)) {
             val scheme = MaterialTheme.colorScheme
-            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().testTag("message"), maxLines = 6,
+            BasicTextField(text, { text = it }, Modifier.fillMaxWidth().holoUnderline().testTag("message"), maxLines = 6,
                 textStyle = TextStyle(fontSize = 16.sp, color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary),
                 decorationBox = { inner ->
                     Box { if (text.isEmpty()) Text("Message", fontSize = 16.sp, color = scheme.onSurfaceVariant); inner() }
@@ -283,15 +285,24 @@ fun ChatBar(onMenu: () -> Unit, title: String, subtitle: String = "", buttons: I
             actions: (@Composable () -> Unit)? = null) {
     // Paper: the page name large and on the left, the page's own buttons on the right (2026-11-24). [buttons] is no
     // longer needed for centring and is ignored.
-    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    // Holo (2026-11-25): a dark bar with a thin blue line under it, in light and dark alike
+    val p = LocalPaper.current
+    val bar = if (p.holo) Modifier.background(p.bar).drawBehind {
+        drawRect(p.glow, androidx.compose.ui.geometry.Offset(0f, size.height - 2.dp.toPx()),
+            androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx()))
+    }.height(56.dp) else Modifier.height(64.dp)
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides if (p.holo) p.onBar else androidx.compose.material3.LocalContentColor.current) {
+    Row(Modifier.fillMaxWidth().then(bar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         // wide screens keep the pages at the side: no menu button
         if (isWide()) Spacer(Modifier.width(12.dp)) else IconButton(onClick = onMenu) { Icon(AppIcons.Menu, "Menu") }
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = if (p.holo) p.onBar.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (actions != null) Row(verticalAlignment = Alignment.CenterVertically) { actions() }
+    }
     }
 }
 

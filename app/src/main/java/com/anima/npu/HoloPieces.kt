@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -156,6 +158,24 @@ internal fun HoloQueueChip(waiting: Int, modifier: Modifier, onClick: () -> Unit
             }
         }
     }
+}
+
+/** Holo's drop-down: the choice as plain text over a thin line, with a small triangle in the corner. */
+@Composable
+internal fun HoloSpinner(text: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val p = LocalPaper.current
+    val ink = if (enabled) p.text else p.muted
+    Box(
+        modifier.heightIn(min = 40.dp).defaultMinSize(minWidth = 110.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .drawBehind {
+                val w = 1.dp.toPx(); val t = 8.dp.toPx(); val r = size.width - 2.dp.toPx(); val b = size.height - 3.dp.toPx()
+                drawRect(p.muted, Offset(0f, size.height - w), Size(size.width, w))
+                drawPath(Path().apply { moveTo(r, b - t); lineTo(r, b); lineTo(r - t, b); close() }, ink)
+            }
+            .padding(start = 8.dp, end = 24.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) { Text(text, fontSize = 16.sp, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
 }
 
 /** Holo's slider: a thin line, blue up to the knob, and a round blue knob with a faint halo. */
