@@ -713,7 +713,7 @@ fun Create(
                     Note(if (wan) "Picture to animate: it becomes the first frame" else if (fibo) "Picture to edit: Fibo changes it as you describe"
                         else "Picture to edit (optional): ${if (klein) "Klein" else "Qwen"} changes it as you describe")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        s.edit?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop) }
+                        s.edit?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp).clip(corners(10.dp)), contentScale = ContentScale.Crop) }
                         DashedButton(if (s.edit == null) "Choose picture" else "Change", AppIcons.Gallery, enabled = !s.busy) {
                             pickEdit.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                         if (s.edit != null) TextButton(onClick = { s.edit = null }, enabled = !s.busy) { Text("Remove", maxLines = 1) }
@@ -723,7 +723,7 @@ fun Create(
                 }
                 if (anima) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        s.guide?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop) }
+                        s.guide?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp).clip(corners(10.dp)), contentScale = ContentScale.Crop) }
                         DashedButton(if (s.guide == null) "Guide picture" else "Change", AppIcons.Gallery, enabled = !s.busy) {
                             pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                         if (s.guide != null) TextButton(onClick = { s.guide = null }, enabled = !s.busy) { Text("Remove", maxLines = 1) }
@@ -938,7 +938,7 @@ fun Create(
         else PaperCard(Modifier.fillMaxWidth(), padding = PaddingValues(12.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val clip = s.clipUri
-                val m = Modifier.fillMaxWidth().aspectRatio(bmp.width.toFloat() / bmp.height).clip(RoundedCornerShape(14.dp))
+                val m = Modifier.fillMaxWidth().aspectRatio(bmp.width.toFloat() / bmp.height).clip(corners(14.dp))
                 if (clip != null) GifPlayer(clip, m) else Image(bmp.asImageBitmap(), null, m)
                 if (s.status.isNotEmpty()) Text(s.status, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = p.muted)
                 if (clip == null) Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1003,15 +1003,19 @@ private fun RecentStrip(columns: Int, onOpen: (Gallery.Entry) -> Unit, onSeeAll:
     }
     if (recent.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Recent", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        val seeAll: @Composable () -> Unit = {
             Text("See all", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.link,
                 modifier = Modifier.clickable(onClick = onSeeAll).padding(4.dp))
+        }
+        if (p.holo) SectionLabel("Recent", trailing = seeAll)
+        else Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Recent", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            seeAll()
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (i in 0 until columns) {
                 val item = recent.getOrNull(i)
-                Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(if (item == null) Color.Transparent else p.card)
+                Box(Modifier.weight(1f).aspectRatio(1f).clip(corners(14.dp)).background(if (item == null) Color.Transparent else p.card)
                     .then(if (item != null) Modifier.clickable { onOpen(item.first) } else Modifier)) {
                     item?.second?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 }
@@ -1095,23 +1099,23 @@ fun GalleryGrid(openMenu: () -> Unit, onOpen: (Gallery.Entry) -> Unit, selected:
                 val on = key in chosen
                 fun toggle() { chosen = if (on) chosen - key else chosen + key }
                 Box(Modifier.testTag("gallery-item").padding(3.dp).aspectRatio(1f)
-                    .then(if (selected?.uri == e.uri) Modifier.border(2.dp, LocalPaper.current.accent, RoundedCornerShape(12.dp)).padding(4.dp) else Modifier)
-                    .clip(RoundedCornerShape(if (selected?.uri == e.uri) 9.dp else 12.dp)).background(LocalPaper.current.card).combinedClickable(
+                    .then(if (selected?.uri == e.uri) Modifier.border(2.dp, LocalPaper.current.accent, corners(12.dp)).padding(4.dp) else Modifier)
+                    .clip(corners(if (selected?.uri == e.uri) 9.dp else 12.dp)).background(LocalPaper.current.card).combinedClickable(
                     onClick = { if (choosing) toggle() else onOpen(e) },
                     onLongClick = { if (!choosing) { choosing = true; chosen = setOf(key) } else toggle() })) {
                     thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize().padding(if (on) 10.dp else 0.dp)
-                        .clip(RoundedCornerShape(if (on) 8.dp else 0.dp)), contentScale = ContentScale.Crop) }
-                    if (key in clips) Row(Modifier.align(Alignment.BottomStart).padding(6.dp).clip(CircleShape)
+                        .clip(corners(if (on) 8.dp else 0.dp)), contentScale = ContentScale.Crop) }
+                    if (key in clips) Row(Modifier.align(Alignment.BottomStart).padding(6.dp).clip(roundShape())
                         .background(Color.Black.copy(alpha = 0.72f)).padding(horizontal = 7.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("▶", color = Color.White, fontSize = 9.sp)
                         Spacer(Modifier.width(3.dp))
                         Text("Clip", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    if (choosing) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(CircleShape)
+                    if (choosing) Box(Modifier.align(Alignment.TopStart).padding(6.dp).size(24.dp).clip(roundShape())
                         .background(if (on) scheme.surface else Color.Black.copy(alpha = 0.25f))) {
                         if (on) Icon(AppIcons.CheckCircle, null, Modifier.fillMaxSize(), tint = scheme.primary)
-                        else Box(Modifier.fillMaxSize().border(2.dp, Color.White, CircleShape))
+                        else Box(Modifier.fillMaxSize().border(2.dp, Color.White, roundShape()))
                     }
                 }
             }
@@ -1136,7 +1140,7 @@ fun Detail(e0: Gallery.Entry, onBack: () -> Unit, onUse: (Gallery.Entry) -> Unit
     LaunchedEffect(e) { bmp = withContext(Dispatchers.IO) { gif = Gallery.isClip(ctx, e); Gallery.full(ctx, e) } }
     val picture: @Composable () -> Unit = {
         bmp?.let {
-            val m = Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).clip(RoundedCornerShape(14.dp))
+            val m = Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).clip(corners(14.dp))
             if (gif) GifPlayer(e.uri, m) else Image(it.asImageBitmap(), null, m)
         }
     }
@@ -1209,7 +1213,7 @@ private fun AppMark() {
     val ctx = LocalContext.current
     val launcher = remember { AppIcon.current(ctx) }
     Image(painterResource(AppIcon.picture(AppIcon.picked ?: launcher)), "Anima",
-        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+        Modifier.size(40.dp).clip(corners(12.dp)), contentScale = ContentScale.Crop)
 }
 
 /** How many pictures wait in the queue, as a small blue badge. */

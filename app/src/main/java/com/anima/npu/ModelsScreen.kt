@@ -111,9 +111,14 @@ fun ModelsScreen(onChanged: () -> Unit, onBack: () -> Unit) {
         }
     }
 
+    val holo = LocalPaper.current.holo
+    Column {
+    if (holo) BackBar("Model Management", onBack)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = onBack) { Text("‹ Back") }
-        Text("Model Management", style = MaterialTheme.typography.headlineSmall)
+        if (!holo) {
+            TextButton(onClick = onBack) { Text("‹ Back") }
+            Text("Model Management", style = MaterialTheme.typography.headlineSmall)
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Pill(if (checking) "Checking…" else "Check for updates", enabled = !checking) { scope.launch { check() } }
             val free = remember(tick) { runCatching { StatFs(ctx.getExternalFilesDir(null)!!.path).availableBytes }.getOrDefault(0L) }
@@ -152,6 +157,7 @@ fun ModelsScreen(onChanged: () -> Unit, onBack: () -> Unit) {
             }
         }
         Text("Licences: " + models.joinToString(" ") { it.licence }, style = MaterialTheme.typography.bodySmall)
+    }
     }
 
     confirm?.let { (b, again) ->

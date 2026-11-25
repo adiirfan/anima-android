@@ -83,8 +83,8 @@ fun PaperCard(modifier: Modifier = Modifier, padding: PaddingValues = PaddingVal
 
 /** The small muted heading above a card ("Models", "Today"). */
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    if (LocalPaper.current.holo) return HoloSectionLabel(text, modifier)
+fun SectionLabel(text: String, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null) {
+    if (LocalPaper.current.holo) return HoloSectionLabel(text, modifier, trailing)
     Text(text, modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp), style = MaterialTheme.typography.titleSmall,
         color = LocalPaper.current.muted)
 }

@@ -127,7 +127,7 @@ fun QueueScreen(onOpen: (Gallery.Entry) -> Unit, onBack: () -> Unit) {
     val finished = jobs.filter { it.state == JobState.DONE || it.state == JobState.FAILED || it.state == JobState.CANCELLED }
 
     @Composable fun Thumb(j: Job) {
-        val shape = RoundedCornerShape(10.dp)
+        val shape = corners(10.dp)
         val bad = j.state == JobState.FAILED || j.state == JobState.CANCELLED
         Box(Modifier.size(44.dp).clip(shape).background(if (bad) p.badSoft else p.soft), contentAlignment = Alignment.Center) {
             thumbs[j.id]?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -156,17 +156,17 @@ fun QueueScreen(onOpen: (Gallery.Entry) -> Unit, onBack: () -> Unit) {
     }
     @Composable fun DrawingCard(j: Job, big: Boolean) = PaperCard(Modifier.fillMaxWidth(), padding = PaddingValues(14.dp)) {
         val step = if (progress.first == j.id) Regex("""step (\d+) of (\d+)""").find(progress.second) else null
-        if (big) Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(p.soft),
+        if (big) Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(corners(14.dp)).background(p.soft),
             contentAlignment = Alignment.Center) { Icon(AppIcons.Brush, null, Modifier.size(32.dp), tint = p.softText) }
         if (big) Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!big) Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(p.soft), contentAlignment = Alignment.Center) {
+            if (!big) Box(Modifier.size(56.dp).clip(corners(12.dp)).background(p.soft), contentAlignment = Alignment.Center) {
                 Icon(AppIcons.Brush, null, Modifier.size(22.dp), tint = p.softText) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(j.prompt.lineSequence().first(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(modelName(j) + " · " + (if (progress.first == j.id && progress.second.isNotEmpty()) progress.second else "starting"),
                     fontSize = 12.sp, color = p.muted)
-                val m = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
+                val m = Modifier.fillMaxWidth().height(6.dp).clip(corners(3.dp))
                 if (step != null) LinearProgressIndicator(progress = { step.groupValues[1].toFloat() / step.groupValues[2].toFloat() }, m,
                     color = p.badge, trackColor = p.divider, drawStopIndicator = {})
                 else LinearProgressIndicator(m, color = p.badge, trackColor = p.divider)
@@ -184,12 +184,19 @@ fun QueueScreen(onOpen: (Gallery.Entry) -> Unit, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(AppIcons.Back, "Back") }
-            Text("Queue", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f).padding(start = 4.dp))
+        val clear: @Composable () -> Unit = {
             TextButton(onClick = {
                 Queue.store.remove(Queue.store.all().filter { it.state == JobState.DONE || it.state == JobState.FAILED || it.state == JobState.CANCELLED }.map { it.id }.toSet())
-            }, enabled = finished.isNotEmpty()) { Text("Clear finished", color = if (finished.isNotEmpty()) p.link else p.muted) }
+            }, enabled = finished.isNotEmpty()) {
+                // on Holo's dark bar the bright blue reads in light mode too
+                Text("Clear finished", color = if (finished.isNotEmpty()) (if (p.holo) p.glow else p.link) else p.muted)
+            }
+        }
+        if (p.holo) BackBar("Queue", onBack, clear)
+        else Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(AppIcons.Back, "Back") }
+            Text("Queue", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f).padding(start = 4.dp))
+            clear()
         }
         if (jobs.isEmpty()) Text("Nothing in the queue.", Modifier.padding(16.dp), color = p.muted)
         val left: @Composable ColumnScope.(Boolean) -> Unit = { big ->

@@ -65,8 +65,12 @@ fun DeviceNotSupported(modifier: Modifier = Modifier) {
 fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
     val ctx = LocalContext.current
     if (!firstRun) androidx.activity.compose.BackHandler(onBack = onDone)
+    val holo = LocalPaper.current.holo
+    val heading = if (firstRun) "Welcome to Anima" else "Choose models"
+    Column {
+    if (holo) BackBar(heading, if (firstRun) null else onDone)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(if (firstRun) "Welcome to Anima" else "Choose models", style = MaterialTheme.typography.headlineSmall)
+        if (!holo) Text(heading, style = MaterialTheme.typography.headlineSmall)
         if (ModelStore.ALL.none { it.offered }) {
             DeviceNotSupported()
             Button(onClick = onDone) { Text("Continue") }
@@ -171,5 +175,6 @@ fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
                 else "All done.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = onDone) { Text(if (Installer.running) "Continue to the app" else if (firstRun) "Start" else "Done") }
         }
+    }
     }
 }

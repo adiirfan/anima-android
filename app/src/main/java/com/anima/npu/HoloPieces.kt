@@ -54,6 +54,21 @@ import androidx.compose.ui.unit.sp
 
 internal val HoloShape = RoundedCornerShape(2.dp)
 
+/** Corners for a page's own boxes and pictures: [r] under Paper, at most 2 dp under Holo. */
+@Composable
+fun corners(r: androidx.compose.ui.unit.Dp): androidx.compose.ui.graphics.Shape =
+    RoundedCornerShape(if (LocalPaper.current.holo) minOf(r, 2.dp) else r)
+
+/** The same, each corner its own size (chat bubbles). */
+@Composable
+fun corners(a: androidx.compose.ui.unit.Dp, b: androidx.compose.ui.unit.Dp, c: androidx.compose.ui.unit.Dp,
+            d: androidx.compose.ui.unit.Dp): androidx.compose.ui.graphics.Shape =
+    if (LocalPaper.current.holo) HoloShape else RoundedCornerShape(a, b, c, d)
+
+/** A round button or badge under Paper; square-ish under Holo, as Android 4 drew them. */
+@Composable
+fun roundShape(): androidx.compose.ui.graphics.Shape = if (LocalPaper.current.holo) HoloShape else CircleShape
+
 /** Holo's "this one is chosen" mark: a short bar under a button's label, glowing blue when on, grey when off. */
 @Composable
 private fun ChoiceBar(on: Boolean, p: PaperColors) {
@@ -72,11 +87,14 @@ internal fun HoloCard(modifier: Modifier, padding: PaddingValues, content: @Comp
 
 /** Android 4's list heading: small blue capitals with a thin blue line under them. */
 @Composable
-internal fun HoloSectionLabel(text: String, modifier: Modifier) {
+internal fun HoloSectionLabel(text: String, modifier: Modifier, trailing: (@Composable () -> Unit)? = null) {
     val p = LocalPaper.current
     Column(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp)) {
-        Text(text.uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, color = p.link,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text.uppercase(), Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp,
+                color = p.link, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            trailing?.invoke()
+        }
         Spacer(Modifier.height(4.dp))
         HorizontalDivider(thickness = 1.dp, color = p.glow.copy(alpha = 0.6f))
     }

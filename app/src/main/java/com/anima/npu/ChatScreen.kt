@@ -179,7 +179,7 @@ private fun Conversation(chat: ChatController, convId: String?, conv: Conversati
         ChatBar(onMenu, conv?.title ?: "New chat", if (mine) status else modelLabel(ctx, slots), buttons = if (wide) 1 else 2) {
             if (onList != null) IconButton(onClick = onList) { Icon(AppIcons.Chats, "Chats") }
             // a new chat in one tap (it is also in the menu)
-            Surface(onClick = { open(null) }, enabled = !busy, shape = CircleShape, color = LocalPaper.current.soft,
+            Surface(onClick = { open(null) }, enabled = !busy, shape = roundShape(), color = LocalPaper.current.soft,
                 contentColor = LocalPaper.current.softText, modifier = Modifier.size(40.dp)) {
                 Box(contentAlignment = Alignment.Center) { Icon(AppIcons.Add, "New chat", Modifier.size(20.dp)) }
             }
@@ -234,16 +234,16 @@ private fun Conversation(chat: ChatController, convId: String?, conv: Conversati
         // the picture going with the next message
         attached?.let { b ->
             Box(Modifier.padding(start = 20.dp, top = 6.dp, bottom = 4.dp)) {
-                Image(b.asImageBitmap(), null, Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                Image(b.asImageBitmap(), null, Modifier.size(56.dp).clip(corners(10.dp)), contentScale = ContentScale.Crop)
                 Surface(Modifier.align(Alignment.TopEnd).padding(2.dp).size(20.dp).clickable { attached = null },
-                    shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                    shape = roundShape(), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                     Icon(AppIcons.Close, "Remove picture", Modifier.padding(3.dp))
                 }
             }
         }
 
         // the composer
-        val box = if (LocalPaper.current.holo) HoloShape else RoundedCornerShape(26.dp)
+        val box = corners(26.dp)
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp).fillMaxWidth()
             .clip(box).background(LocalPaper.current.card)
             .border(1.dp, LocalPaper.current.line, box)
@@ -283,7 +283,17 @@ private fun Conversation(chat: ChatController, convId: String?, conv: Conversati
 /** The bar on top: the side menu, a title with a line under it, and the page's own buttons. */
 @Composable
 fun ChatBar(onMenu: () -> Unit, title: String, subtitle: String = "", buttons: Int = 0,
-            actions: (@Composable () -> Unit)? = null) {
+            actions: (@Composable () -> Unit)? = null) =
+    // wide screens keep the pages at the side: no menu button
+    TopBar(title, subtitle, if (isWide()) null else ({ IconButton(onClick = onMenu) { Icon(AppIcons.Menu, "Menu") } }), actions)
+
+/** A page's own bar with a Back arrow ([onBack]) or nothing on the left: Queue, Models, Download, Setup. */
+@Composable
+fun BackBar(title: String, onBack: (() -> Unit)?, actions: (@Composable () -> Unit)? = null) =
+    TopBar(title, "", onBack?.let { b -> { IconButton(onClick = b) { Icon(AppIcons.Back, "Back") } } }, actions)
+
+@Composable
+private fun TopBar(title: String, subtitle: String, leading: (@Composable () -> Unit)?, actions: (@Composable () -> Unit)?) {
     // Paper: the page name large and on the left, the page's own buttons on the right (2026-11-24). [buttons] is no
     // longer needed for centring and is ignored.
     // Holo (2026-11-25): a dark bar with a thin blue line under it, in light and dark alike
@@ -295,8 +305,7 @@ fun ChatBar(onMenu: () -> Unit, title: String, subtitle: String = "", buttons: I
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.material3.LocalContentColor provides if (p.holo) p.onBar else androidx.compose.material3.LocalContentColor.current) {
     Row(Modifier.fillMaxWidth().then(bar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        // wide screens keep the pages at the side: no menu button
-        if (isWide()) Spacer(Modifier.width(12.dp)) else IconButton(onClick = onMenu) { Icon(AppIcons.Menu, "Menu") }
+        if (leading == null) Spacer(Modifier.width(12.dp)) else leading()
         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
             Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -327,8 +336,8 @@ private fun modelLabel(ctx: Context, slots: Int) =
 private fun ModelPill(slots: Int, enabled: Boolean, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        Surface(Modifier.clip(RoundedCornerShape(18.dp)).clickable(enabled = enabled) { open = true },
-            shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        Surface(Modifier.clip(corners(18.dp)).clickable(enabled = enabled) { open = true },
+            shape = corners(18.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
             Text(CHAT_MODELS.firstOrNull { it.first == slots }?.second ?: "Ling", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -357,8 +366,8 @@ private fun SmallIcon(icon: ImageVector, what: String, enabled: Boolean = true,
 @Composable
 private fun StatusLine(status: String) {
     val p = LocalPaper.current
-    Row(Modifier.padding(vertical = 6.dp).clip(RoundedCornerShape(18.dp)).background(p.card)
-        .border(1.dp, p.cardLine, RoundedCornerShape(18.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+    Row(Modifier.padding(vertical = 6.dp).clip(corners(18.dp)).background(p.card)
+        .border(1.dp, p.cardLine, corners(18.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = p.muted)
         Spacer(Modifier.width(10.dp))
@@ -382,12 +391,12 @@ private fun MessageRow(m: Msg, dir: File, onOpen: (Gallery.Entry) -> Unit, bubbl
                 val b by produceState<Bitmap?>(null, f) {
                     value = withContext(Dispatchers.IO) { decodeSmall(File(dir, f), 320) }
                 }
-                b?.let { Image(it.asImageBitmap(), null, Modifier.padding(bottom = 6.dp).size(140.dp).clip(RoundedCornerShape(14.dp)),
+                b?.let { Image(it.asImageBitmap(), null, Modifier.padding(bottom = 6.dp).size(140.dp).clip(corners(14.dp)),
                     contentScale = ContentScale.Crop) }
             }
             if (m.text.isNotBlank()) RichText(m.text, LocalPaper.current.onAccent,
                 modifier = Modifier.widthIn(max = bubble)
-                    .clip(RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)).background(LocalPaper.current.accent)
+                    .clip(corners(18.dp, 18.dp, 6.dp, 18.dp)).background(LocalPaper.current.accent)
                     .combinedClickable(onClick = {}, onLongClick = { copy(ctx, m.text) })
                     .padding(horizontal = 14.dp, vertical = 10.dp))
         }
@@ -468,8 +477,8 @@ private fun Reply(text: String, thinking: String, actions: Boolean, bubble: Dp) 
         if (text.isNotBlank()) {
             SelectionContainer {
                 RichText(text, MaterialTheme.colorScheme.onSurface, modifier = Modifier.widthIn(max = bubble)
-                    .clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)).background(LocalPaper.current.card)
-                    .border(1.dp, LocalPaper.current.cardLine, RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp))
+                    .clip(corners(18.dp, 18.dp, 18.dp, 6.dp)).background(LocalPaper.current.card)
+                    .border(1.dp, LocalPaper.current.cardLine, corners(18.dp, 18.dp, 18.dp, 6.dp))
                     .padding(horizontal = 14.dp, vertical = 10.dp))
             }
             if (actions) IconButton(onClick = { copy(ctx, text) }, Modifier.size(32.dp)) {
@@ -502,8 +511,8 @@ private fun PictureCard(jobId: String, onOpen: (Gallery.Entry) -> Unit) {
         value = entry?.let { e -> withContext(Dispatchers.IO) { Gallery.thumbnail(ctx, e, 512) } }
     }
     val p = LocalPaper.current
-    Box(Modifier.widthIn(max = if (isWide()) 240.dp else 260.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
-        .background(p.card).border(1.dp, p.cardLine, RoundedCornerShape(18.dp))) {
+    Box(Modifier.widthIn(max = if (isWide()) 240.dp else 260.dp).fillMaxWidth().clip(corners(18.dp))
+        .background(p.card).border(1.dp, p.cardLine, corners(18.dp))) {
         val b = bmp
         if (b != null && entry != null) Column {
             Image(b.asImageBitmap(), null, Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height)
@@ -555,7 +564,7 @@ private fun ChatList(chat: ChatController, current: String?, onOpen: (String?) -
         if (all.isEmpty()) Text("No chats yet.", Modifier.padding(20.dp), color = scheme.onSurfaceVariant)
         LazyColumn {
             items(all, key = { it.id }) { c ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(RoundedCornerShape(14.dp))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).clip(corners(14.dp))
                     .background(if (c.id == current) LocalPaper.current.soft else Color.Transparent)
                     .clickable { onOpen(c.id) }
                     .padding(start = 12.dp, end = 0.dp, top = 8.dp, bottom = 8.dp),

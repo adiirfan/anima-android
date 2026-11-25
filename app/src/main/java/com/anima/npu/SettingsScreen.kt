@@ -120,7 +120,7 @@ fun SettingsScreen(onSetup: () -> Unit) {
                 RowTitle("App icon")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AppIcon.ALL.forEach { (alias, name, res) ->
-                        val shape = RoundedCornerShape(14.dp)
+                        val shape = corners(14.dp)
                         Image(painterResource(res), name, Modifier.size(52.dp).clip(shape)
                             .border(if (icon == alias) 2.dp else 1.dp, if (icon == alias) p.accent else p.line, shape)
                             .clickable { if (icon != alias) { icon = alias; AppIcon.set(ctx, alias) } },

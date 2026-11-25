@@ -192,7 +192,7 @@ fun RichText(text: String, fg: Color = Color.Unspecified, fontSize: TextUnit = 1
                 Text(fmt(b.text), color = fg, fontSize = fontSize, lineHeight = lineHeight)
             }
             is Block.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
-                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(scheme.outline))
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(corners(2.dp)).background(scheme.outline))
                 Text(fmt(b.text), Modifier.padding(start = 10.dp), color = scheme.onSurfaceVariant, fontSize = fontSize,
                     lineHeight = lineHeight, fontStyle = FontStyle.Italic)
             }
@@ -207,7 +207,7 @@ fun RichText(text: String, fg: Color = Color.Unspecified, fontSize: TextUnit = 1
 private fun CodeBox(lang: String, code: String, dark: Boolean) {
     val ctx = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (dark) Color(0x66000000) else Color(0x0F000000))) {
+    Column(Modifier.fillMaxWidth().clip(corners(10.dp)).background(if (dark) Color(0x66000000) else Color(0x0F000000))) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(lang.ifEmpty { "code" }, Modifier.weight(1f), fontSize = 11.5.sp, color = scheme.onSurfaceVariant)
             IconButton(onClick = {
@@ -223,7 +223,7 @@ private fun CodeBox(lang: String, code: String, dark: Boolean) {
 private fun TableBox(rows: List<List<String>>, fmt: (String) -> AnnotatedString, fg: Color, fontSize: TextUnit) {
     val scheme = MaterialTheme.colorScheme
     val n = rows.maxOf { it.size }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(scheme.surface.copy(alpha = 0.35f))) {
+    Column(Modifier.fillMaxWidth().clip(corners(8.dp)).background(scheme.surface.copy(alpha = 0.35f))) {
         rows.forEachIndexed { r, row ->
             if (r > 0) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.6f))
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {

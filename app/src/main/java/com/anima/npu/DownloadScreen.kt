@@ -59,10 +59,15 @@ fun DownloadScreen(
             .onFailure { status = if (manifest == null) "Could not reach Hugging Face: ${it.message}" else "" }
     }
 
+    val holo = LocalPaper.current.holo
+    val heading = (if (current == null) "Download " else if (update) "Update " else "Change ") + store.title
+    Column {
+    if (holo) BackBar(heading, onBack)
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (onBack != null) TextButton(onClick = onBack) { Text("‹ Back") }
-        Text((if (current == null) "Download " else if (update) "Update " else "Change ") + store.title,
-            style = MaterialTheme.typography.headlineSmall)
+        if (!holo) {
+            if (onBack != null) TextButton(onClick = onBack) { Text("‹ Back") }
+            Text(heading, style = MaterialTheme.typography.headlineSmall)
+        }
         val processor = store in ModelStore.SETUP_CHAT && LocalLing.onProcessor
         Text("Everything runs on the phone's " + (if (processor) "processor" else if (store.onGraphicsChip) "graphics chip" else "neural unit") +
             "; nothing is sent anywhere after this download.",
@@ -103,5 +108,6 @@ fun DownloadScreen(
         }
         if (status.isNotEmpty()) Text(status)
         Text(store.licence, style = MaterialTheme.typography.bodySmall)
+    }
     }
 }
