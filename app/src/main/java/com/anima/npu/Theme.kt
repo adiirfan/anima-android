@@ -38,6 +38,10 @@ data class PaperColors(
     val accent: Color, val onAccent: Color, val link: Color, val soft: Color, val softText: Color, val badge: Color,
     val selected: Color, val onSelected: Color, val well: Color, val segmentOn: Color,
     val switchOff: Color, val knobOff: Color, val bad: Color, val badSoft: Color, val dash: Color,
+    // Holo only (2026-11-25): the dark top bar, the flat grey buttons and the blue line. Paper leaves them unset.
+    val holo: Boolean = false, val bar: Color = Color.Unspecified, val onBar: Color = Color.Unspecified,
+    val button: Color = Color.Unspecified, val buttonEdge: Color = Color.Unspecified, val glow: Color = Color.Unspecified,
+    val buttonText: Color = Color.Unspecified,
 )
 
 private val LightPaper = PaperColors(
@@ -59,6 +63,38 @@ private val BlackPaper = PaperColors(
 )
 
 fun paperColors(black: Boolean): PaperColors = if (black) BlackPaper else LightPaper
+
+/*
+ * Holo, the Android 4 look: flat greys, near-square corners, one bright blue (#33B5E5) for lines and the chosen
+ * thing. Values: the Holo design (2026-11-25). In light, blue words use a darker blue (#00658C) so they read on the
+ * grey buttons and the off-white page; the bright blue stays for lines.
+ */
+private val HoloDark = PaperColors(
+    background = Color(0xFF101010), card = Color(0xFF1A1A1A), cardLine = Color(0xFF2E2E2E), cardShadow = false,
+    text = Color(0xFFF3F3F3), muted = Color(0xFF9E9E9E), line = Color(0xFF4A4A4A), divider = Color(0xFF2E2E2E),
+    accent = Color(0xFF33B5E5), onAccent = Color(0xFF101010), link = Color(0xFF33B5E5), soft = Color(0xFF3A3A3A),
+    softText = Color(0xFF33B5E5), badge = Color(0xFF33B5E5), selected = Color(0xFF3A3A3A), onSelected = Color(0xFFF3F3F3),
+    well = Color(0xFF101010), segmentOn = Color(0xFF3A3A3A), switchOff = Color(0xFF5A5A5A), knobOff = Color(0xFFBEBEBE),
+    bad = Color(0xFFFF6B6B), badSoft = Color(0xFF2A1212), dash = Color(0xFF4A4A4A),
+    holo = true, bar = Color(0xFF222222), onBar = Color(0xFFF3F3F3), button = Color(0xFF3A3A3A),
+    buttonEdge = Color(0xFF4A4A4A), glow = Color(0xFF33B5E5), buttonText = Color(0xFF33B5E5),
+)
+
+private val HoloLight = PaperColors(
+    background = Color(0xFFF3F3F3), card = Color(0xFFFFFFFF), cardLine = Color(0xFFD6D6D6), cardShadow = false,
+    text = Color(0xFF222222), muted = Color(0xFF6B6B6B), line = Color(0xFFC6C6C6), divider = Color(0xFFE2E2E2),
+    accent = Color(0xFF0079A8), onAccent = Color.White, link = Color(0xFF00658C), soft = Color(0xFFE2E2E2),
+    softText = Color(0xFF00658C), badge = Color(0xFF33B5E5), selected = Color(0xFFE2E2E2), onSelected = Color(0xFF222222),
+    well = Color(0xFFF3F3F3), segmentOn = Color(0xFFE2E2E2), switchOff = Color(0xFFBDBDBD), knobOff = Color(0xFFF3F3F3),
+    bad = Color(0xFFCC0000), badSoft = Color(0xFFFBEAEA), dash = Color(0xFFC6C6C6),
+    holo = true, bar = Color(0xFF222222), onBar = Color(0xFFF3F3F3), button = Color(0xFFE2E2E2),
+    buttonEdge = Color(0xFFC6C6C6), glow = Color(0xFF33B5E5), buttonText = Color(0xFF00658C),
+)
+
+fun holoColors(dark: Boolean): PaperColors = if (dark) HoloDark else HoloLight
+
+fun appColors(style: AppStyle, dark: Boolean): PaperColors =
+    if (style == AppStyle.HOLO) holoColors(dark) else paperColors(dark)
 
 /** Paper's colours on Material's roles, so stock components pick them up without per-screen changes. */
 fun paperScheme(p: PaperColors, black: Boolean): ColorScheme {
@@ -87,13 +123,15 @@ private fun jakarta(w: Int) = Font(R.font.plus_jakarta_sans, FontWeight(w),
 /** Plus Jakarta Sans, bundled (res/font, SIL Open Font License; licence text in assets/licences). */
 val PaperFont = FontFamily(jakarta(400), jakarta(500), jakarta(600), jakarta(700))
 
-private fun paperTypography(): Typography {
+private fun paperTypography(holo: Boolean = false): Typography {
     val t = Typography()
-    fun TextStyle.f() = copy(fontFamily = PaperFont)
+    val font = if (holo) FontFamily.SansSerif else PaperFont  // Holo: the phone's own Roboto
+    fun TextStyle.f() = copy(fontFamily = font)
     return Typography(
         displayLarge = t.displayLarge.f(), displayMedium = t.displayMedium.f(), displaySmall = t.displaySmall.f(),
         headlineLarge = t.headlineLarge.f(), headlineMedium = t.headlineMedium.f(),
-        headlineSmall = t.headlineSmall.f().copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+        headlineSmall = if (holo) t.headlineSmall.f().copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp)
+            else t.headlineSmall.f().copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
         titleLarge = t.titleLarge.f().copy(fontWeight = FontWeight.Bold), titleMedium = t.titleMedium.f().copy(fontWeight = FontWeight.SemiBold),
         titleSmall = t.titleSmall.f().copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
         bodyLarge = t.bodyLarge.f().copy(fontSize = 15.sp), bodyMedium = t.bodyMedium.f(), bodySmall = t.bodySmall.f().copy(fontSize = 12.sp),
@@ -106,22 +144,27 @@ private val PaperShapes = Shapes(
     large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(28.dp),
 )
 
+private val HoloShapes = RoundedCornerShape(2.dp).let { Shapes(extraSmall = it, small = it, medium = it, large = it, extraLarge = it) }
+
 @Composable
-fun PaperTheme(black: Boolean, content: @Composable () -> Unit) {
-    val p = paperColors(black)
+fun PaperTheme(black: Boolean, style: AppStyle = AppStyle.PAPER, content: @Composable () -> Unit) {
+    val p = appColors(style, black)
     val view = LocalView.current
     if (!view.isInEditMode) SideEffect {
         val window = (view.context as Activity).window
         // older Androids colour the bars themselves; from Android 15 the page draws behind them (the Surface below)
-        @Suppress("DEPRECATION") run { window.statusBarColor = p.background.toArgb(); window.navigationBarColor = p.background.toArgb() }
+        // Holo: the status bar continues the dark top bar
+        val top = if (p.holo) p.bar else p.background
+        @Suppress("DEPRECATION") run { window.statusBarColor = top.toArgb(); window.navigationBarColor = p.background.toArgb() }
         window.setBackgroundDrawable(ColorDrawable(p.background.toArgb()))
         WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = !black
+            isAppearanceLightStatusBars = !black && !p.holo
             isAppearanceLightNavigationBars = !black
         }
     }
     CompositionLocalProvider(LocalPaper provides p) {
-        MaterialTheme(colorScheme = paperScheme(p, black), typography = paperTypography(), shapes = PaperShapes) {
+        MaterialTheme(colorScheme = paperScheme(p, black), typography = paperTypography(p.holo),
+            shapes = if (p.holo) HoloShapes else PaperShapes) {
             Surface(Modifier.fillMaxSize(), color = p.background, contentColor = p.text) { content() }
         }
     }

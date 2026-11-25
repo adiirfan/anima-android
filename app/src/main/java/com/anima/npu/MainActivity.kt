@@ -333,7 +333,7 @@ class MainActivity : ComponentActivity() {
 
         Look.load(this)
         setContent {
-            PaperTheme(Look.isBlack(Look.mode, androidx.compose.foundation.isSystemInDarkTheme())) {
+            PaperTheme(Look.isBlack(Look.mode, androidx.compose.foundation.isSystemInDarkTheme()), Look.style) {
                 val ctx = this@MainActivity
                 // installed variant per model (ModelStore id -> variant id or null)
                 // (judged by the build the model draws with: AI chip or graphics chip, as chosen on the models page)
