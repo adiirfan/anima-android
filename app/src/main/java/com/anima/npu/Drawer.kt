@@ -16,10 +16,11 @@ object Drawer {
 
     /** LoRAs for [model]'s next drawing on the AI chip: laid into its download's slots and handed to the engine, or
      *  cleared when there are none. */
-    private fun npuModelLoras(ctx: Context, model: String, loras: List<Pair<File, Float>>) {
+    private fun npuModelLoras(ctx: Context, model: String, loras: List<Pair<File, Float>>, drawDir: File? = null) {
         if (loras.none { it.second != 0f }) { modelSlotsCache = null; Engine.setModelLoras(null, null); return }
         val spec = LoraModels.byId(model) ?: error("$model can't use LoRAs")
-        val dir = ModelStore.byId(model).modelDir(ctx)
+        // the folder of the drawing files (Qwen's Noct Q keeps its own beside Qwen's)
+        val dir = drawDir ?: ModelStore.byId(model).modelDir(ctx)
         val lay = Lora.npuLayout(dir) ?: error(Loras.refusal(model, false)!!)
         // the same LoRAs at the same strengths as last time: the slots made then
         val key = "$model ${dir.absolutePath} ${File(dir, "lora_slots.json").lastModified()} " +
@@ -113,6 +114,8 @@ object Drawer {
             } else {
                 val e = if (ModelStore.QWEN.installed(ctx) == "small") null else src?.let { guidePixels(it, w, h) }
                 ai()
+                val qd = ModelStore.QWEN.modelDir(ctx)
+                npuModelLoras(ctx, "qwen", loras, if (j.qwenDrawing == "noctq") File(qd, NOCTQ_DIR) else qd)
                 Engine.qwenGenerate(QwenImageTokens.encode(j.prompt, e != null), j.seed, w, h, e, p)
             }
             "klein" -> if (GpuEngine.useForKlein(ctx)) {

@@ -1,4 +1,5 @@
 #include "qimg.h"
+#include "npu_lora.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -101,6 +102,12 @@ bool QwenImage::bindAll(QnnCtx& c, std::string* err) {
             auto& names = io ? g.outNames : g.inNames;
             auto& bytes = io ? g.outBytes : g.inBytes;
             for (size_t i = 0; i < names.size(); i++) {
+                // LoRA slots: a buffer of their own per block, filled from this drawing's slots
+                if (io == 0 && isLoraInput(names[i])) {
+                    auto b = [this](const std::string& k, size_t n, std::string* e) -> Shm& { return buf(k, n, e); };
+                    if (!npuLoraBindCtx(c, g, i, b, &loraFilled_, err)) return false;
+                    continue;
+                }
                 std::string key = (dec ? "dec_" : "") + names[i];
                 Shm& s = buf(key, bytes[i], err);
                 if (!err->empty()) return false;
@@ -299,8 +306,17 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
     std::string shape = "s" + std::to_string(W) + "x" + std::to_string(H);
     // only the graphs this run uses are loaded (each file holds the plain and the edit graphs; loading all four
     // graphs of an sp file reserved ~2 GB and doubled the steps' loading time)
-    want_ = [edit](const std::string& g) {
-        bool perBlock = g.find('_') != std::string::npos;
+    // with LoRAs the drawing blocks' LoRA twins ("l" + the name: lprefix_3, ls768x768_3), else the plain graphs
+    const std::string L = npuLorasSet() ? "l" : "";
+    if (!L.empty()) {
+        std::string tmp;
+        if (access((draw_ + "/sp0.bin").c_str(), R_OK) != 0) { *err = "LoRAs on the AI chip need the sp<k>.bin drawing files"; return false; }
+        if (!npuLoraGraph(draw_ + "/sp0.bin", (edit ? "eprefix_0" : "prefix_0"), "Qwen-Image", &tmp, err)) return false;
+    }
+    want_ = [edit, L](const std::string& g0) {
+        bool perBlock = g0.find('_') != std::string::npos;
+        if (perBlock && (g0[0] == 'l') != !L.empty()) return false;   // the other kind of block graph
+        const std::string g = perBlock && !L.empty() ? g0.substr(1) : g0;
         if (edit) return !(g == "t128" || g == "s128" || g.rfind("prefix_", 0) == 0 || (g[0] == 's' && perBlock));
         return !(g == "t704" || g.rfind("eprefix_", 0) == 0 || (g[0] == 'e' && perBlock));
     };
@@ -447,7 +463,7 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
     // edit: the picture's rows go through every block once with the prompt (t = 0) and their keys/values join the
     // prompt's; the picture sits at axis-0 position `slot` and takes max(h, w) positions
     const int RN = edit ? N : 0, shift = edit ? std::max(h, w) : 0;
-    const std::string pre = edit ? "eprefix_" : "prefix_";
+    const std::string pre = (npuLorasSet() ? "l" : "") + std::string(edit ? "eprefix_" : "prefix_");
     double t1 = nowMs();
     if (!split_ && !loadDrawing(err)) return false;
     r->msLoad = nowMs() - t1;
@@ -563,7 +579,7 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
             std::vector<std::string> ps;
             for (int p = 0; access((draw_ + "/sp" + std::to_string(p) + ".bin").c_str(), R_OK) == 0; p++)
                 ps.push_back(draw_ + "/sp" + std::to_string(p) + ".bin");
-            const std::string sg = (edit ? "e" + shape.substr(1) : shape) + "_";
+            const std::string sg = (npuLorasSet() ? "l" : "") + (edit ? "e" + shape.substr(1) : shape) + "_";
             auto runAll = [&j, &sg](QnnCtx& c, std::string* e) {
                 for (;; j++) {
                     QnnCtx::Graph* g = nullptr;

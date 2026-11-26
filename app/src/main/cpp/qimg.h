@@ -68,6 +68,7 @@ private:
     bool swap_ = false;                          // sp<k>.bin: per-step files loaded in turn every step
     bool readerLoaded_ = false, drawingLoaded_ = false;
     std::map<std::string, Shm> bufs_;
+    std::map<std::string, uint64_t> loraFilled_;   // per-block LoRA slot buffers: the hand-over they hold (npu_lora.h)
     std::mutex bufMutex_;                        // bufs_ is also used by the loading thread
     const int8_t* table_ = nullptr;
     const float* scale_ = nullptr;

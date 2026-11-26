@@ -5,6 +5,9 @@
 #include <string>
 
 #include "qnn_runner.h"
+#include "gemma.h"   // QnnCtx, Shm
+
+#include <functional>
 
 // LoRAs for the next drawing of a model other than Anima on the neural unit (Anima keeps its own, Pipeline).
 // The app packs them as lora_slots.json (version 2) lays them out: per drawing piece, by the number in its file name
@@ -12,6 +15,7 @@
 // The pieces' LoRA graphs are their plain graphs' twins named "l" + the plain name, holding the same weights.
 struct NpuLoraSlots { const uint16_t* a = nullptr; size_t na = 0; const uint16_t* b = nullptr; size_t nb = 0; };
 extern std::map<int, NpuLoraSlots> g_npuLoras;   // empty = no LoRA
+extern uint64_t g_npuLoraGen;                      // +1 at every hand-over: shared copies of older slots are stale
 
 inline bool npuLorasSet() { return !g_npuLoras.empty(); }
 
@@ -22,3 +26,11 @@ bool npuLoraGraph(const std::string& file, const std::string& plain, const char*
 // Hands piece [k]'s slots to its loaded graph (inputs "la", "lb", fed in place on every run). A LoRA graph with no
 // slots for it, or slots of another size, is an error. Without LoRAs it clears what an earlier drawing set.
 bool npuLoraBind(QnnGraph& g, int k, std::string* err);
+
+// For the engines that keep every input in shared memory (QnnCtx: Qwen, Fibo, MOSS): input [i] of graph [g] is a LoRA
+// slot ("la" / "lb") of the block numbered after the graph name's last "_" (lprefix_12 -> 12). It gets its own
+// shared buffer per block from [buf] ("la_12"), filled from that block's slots when they changed, and is bound.
+// False with err set when the block has no slots or they have another size.
+bool npuLoraBindCtx(QnnCtx& c, QnnCtx::Graph& g, size_t i, const std::function<Shm&(const std::string&, size_t, std::string*)>& buf,
+                    std::map<std::string, uint64_t>* filled, std::string* err);
+inline bool isLoraInput(const std::string& n) { return n == "la" || n == "lb"; }

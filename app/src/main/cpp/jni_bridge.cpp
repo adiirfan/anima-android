@@ -116,6 +116,7 @@ JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_setModelLoras(JNIEnv* env, j
         }
         g_npuLoras[p[i]] = s;
     }
+    g_npuLoraGen++;
     return nullptr;
 }
 
@@ -364,6 +365,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_qwenGenerate(JNIEnv* env, 
     g_qimg->sampling = takeSampling();
     bool ok = g_qimg->generate(ints(env, ids), (uint64_t)seed, width, height, &g_qimgLast, &err,
                                rgb.empty() ? nullptr : rgb.data(), [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropModelLoras(env);   // one drawing only
     g_error = ok ? "" : err;
     if (g_releaseLater) { g_pipe.release(); g_klein.release(); g_qimg->release(); g_releaseLater = false; }
     if (!ok) return nullptr;
