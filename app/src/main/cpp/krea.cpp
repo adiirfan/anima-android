@@ -1,4 +1,5 @@
 #include "krea.h"
+#include "npu_lora.h"
 
 #include <android/log.h>
 #include <fcntl.h>
@@ -56,6 +57,7 @@ bool runNamed(QnnGraph& g, const std::map<std::string, const float*>& in, const 
     std::vector<float*> op;
     for (auto& i : g.inputs()) {
         auto it = in.find(i.name);
+        if (it == in.end() && (i.name == "la" || i.name == "lb")) { ip.push_back(nullptr); continue; }  // LoRA slots, set in place
         if (it == in.end()) { *err = "piece needs unknown input " + i.name; return false; }
         ip.push_back(it->second);
     }
@@ -199,6 +201,10 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
     const int lh = H / 8, lw = W / 8;
     if (W % 16 || H % 16) { err = "size must be a multiple of 16"; return res; }
     const std::string key = "s" + std::to_string(W) + "x" + std::to_string(H);
+    // with LoRAs: every block's LoRA twin "ls<W>x<H>_<i>" (same weights, two more inputs)
+    std::string first;
+    if (!npuLoraGraph(dir_ + "/b0.bin", key + "_0", "Krea 2 Turbo", &first, &err)) return res;
+    const std::string gkey = first.substr(0, first.size() - 2);
 
     double t0 = nowMs();
     std::vector<float> txt, kbT;
@@ -227,7 +233,8 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
     auto start = [&](int k) {
         load[k] = std::async(std::launch::async, [&, k] {
             blk[k].reset(new QnnGraph());
-            return blk[k]->load(dir_ + "/b" + std::to_string(k) + ".bin", &lerr[k], false, nullptr, 0, key + "_" + std::to_string(k));
+            return blk[k]->load(dir_ + "/b" + std::to_string(k) + ".bin", &lerr[k], false, nullptr, 0, gkey + "_" + std::to_string(k))
+                && npuLoraBind(*blk[k], k, &lerr[k]);
         });
     };
     std::vector<float> mbuf;

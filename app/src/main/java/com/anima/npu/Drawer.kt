@@ -126,7 +126,7 @@ object Drawer {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     KreaTokens.init(GpuEngine.kreaDir(ctx))   // the graphics download carries its own word list
                     GpuEngine.kreaGenerate(ctx, KreaTokens.encode(j.prompt), j.seed, w, h, plan, p, loras)
-                } else { ai(); Engine.kreaGenerate(KreaTokens.encode(j.prompt), j.seed, w, h, p) }
+                } else { ai(); npuModelLoras(ctx, "krea", loras); Engine.kreaGenerate(KreaTokens.encode(j.prompt), j.seed, w, h, p) }
             }
             else -> if (GpuEngine.useForAnima(ctx)) {
                 if (src != null) error("Guide pictures need Anima on the AI chip")

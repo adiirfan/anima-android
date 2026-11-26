@@ -309,6 +309,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kreaGenerate(JNIEnv* env, 
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
     g_kreaLast = g_krea.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropModelLoras(env);   // one drawing only
     g_error = g_kreaLast.error;
     if (g_releaseLater) { g_pipe.release(); g_krea.release(); g_releaseLater = false; }
     if (!g_error.empty()) return nullptr;
