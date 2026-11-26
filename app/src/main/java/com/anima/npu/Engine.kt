@@ -32,6 +32,10 @@ object Engine {
      */
     external fun setLoras(slots: Array<java.nio.ByteBuffer>?): String?
 
+    /** LoRAs for the next drawing of another model on the AI chip (Lora.packNpuLayout): [pieces] and two buffers
+     *  per piece, or nulls for none. Kept for that one drawing. Returns an error, or null. */
+    external fun setModelLoras(pieces: IntArray?, slots: Array<java.nio.ByteBuffer>?): String?
+
     external fun generate(
         qwenIds: IntArray, t5Ids: IntArray, t5Weights: FloatArray, seed: Long, steps: Int, width: Int, height: Int,
         guide: IntArray?, guideStrength: Float, guideEnd: Float, noise: FloatArray?, progress: Progress,

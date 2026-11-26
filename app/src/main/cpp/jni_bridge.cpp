@@ -5,6 +5,7 @@
 #include <string>
 
 #include "klein.h"
+#include "npu_lora.h"
 #include "krea.h"
 #include "pipeline.h"
 #include "qimg.h"
@@ -83,6 +84,37 @@ JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_setLoras(JNIEnv* env, jobjec
         if (!b || !env->GetDirectBufferAddress(b)) { dropLoras(env); return env->NewStringUTF("LoRA slots: not a direct buffer"); }
         g_loraRefs.push_back(env->NewGlobalRef(b));
         env->DeleteLocalRef(b);
+    }
+    return nullptr;
+}
+
+// LoRAs for the next drawing of a model other than Anima on the neural unit (npu_lora.h): pieces[i]'s slots A and B
+// are bufs[2i], bufs[2i+1], direct buffers of fp16. Null = none. Held until that drawing is done.
+static std::vector<jobject> g_modelLoraRefs;
+static void dropModelLoras(JNIEnv* env) {
+    for (jobject o : g_modelLoraRefs) env->DeleteGlobalRef(o);
+    g_modelLoraRefs.clear();
+    g_npuLoras.clear();
+}
+JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_setModelLoras(JNIEnv* env, jobject, jintArray pieces, jobjectArray bufs) {
+    std::lock_guard<std::mutex> l(g_mu);
+    dropModelLoras(env);
+    if (!pieces || !bufs) return nullptr;
+    std::vector<int32_t> p = ints(env, pieces);
+    if (env->GetArrayLength(bufs) != (jsize)(2 * p.size())) return env->NewStringUTF("LoRA slots: two buffers per piece expected");
+    for (size_t i = 0; i < p.size(); i++) {
+        NpuLoraSlots s;
+        for (int h = 0; h < 2; h++) {
+            jobject b = env->GetObjectArrayElement(bufs, (jsize)(2 * i + h));
+            if (!b || !env->GetDirectBufferAddress(b)) { dropModelLoras(env); return env->NewStringUTF("LoRA slots: not a direct buffer"); }
+            jobject g = env->NewGlobalRef(b);
+            env->DeleteLocalRef(b);
+            g_modelLoraRefs.push_back(g);
+            auto* d = static_cast<const uint16_t*>(env->GetDirectBufferAddress(g));
+            size_t n = (size_t)env->GetDirectBufferCapacity(g) / 2;
+            if (h == 0) { s.a = d; s.na = n; } else { s.b = d; s.nb = n; }
+        }
+        g_npuLoras[p[i]] = s;
     }
     return nullptr;
 }
@@ -228,6 +260,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kleinGenerate(JNIEnv* env,
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
     g_kleinLast = g_klein.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropModelLoras(env);   // one drawing only
     g_error = g_kleinLast.error;
     if (g_releaseLater) { g_pipe.release(); g_klein.release(); if (g_qimg) g_qimg->release(); g_releaseLater = false; }
     if (!g_error.empty()) return nullptr;

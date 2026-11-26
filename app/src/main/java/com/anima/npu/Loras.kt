@@ -110,8 +110,11 @@ object Loras {
         return refusal(m, onGpu, npuSlots)
     }
 
-    /** Anima's AI-chip download has room for LoRAs (Lora.npuSlots). Only Anima so far. */
-    fun npuReady(ctx: Context, model: String) = model == "anima" && Lora.npuSlots(ModelStore.ANIMA.modelDir(ctx)) != null
+    /** The model's AI-chip download has room for LoRAs: Anima's own slots file (Lora.npuSlots), or another model's
+     *  layout of them (Lora.npuLayout). */
+    fun npuReady(ctx: Context, model: String) =
+        if (model == "anima") Lora.npuSlots(ModelStore.ANIMA.modelDir(ctx)) != null
+        else LoraModels.byId(model) != null && runCatching { Lora.npuLayout(ModelStore.byId(model).modelDir(ctx)) }.getOrNull() != null
 
     /** As above for a model's LoRA layers: on the graphics chip, and its engines' LoRA support checked. */
     fun refusal(m: ModelSpec, onGpu: Boolean, npuSlots: Boolean = false): String? {

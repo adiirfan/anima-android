@@ -231,4 +231,53 @@ class LoraTest {
         for (v in t.values) for (x in v.second) bb.putFloat(x)
         f.writeBytes(bb.array())
     }
+
+    // ---- lora_slots.json version 2: the other models' AI-chip downloads ----
+
+    private fun layoutDir(json: String) = kotlin.io.path.createTempDirectory("slots").toFile().apply { deleteOnExit(); File(this, "lora_slots.json").writeText(json) }
+    private fun animaEntries(lo: Int, hi: Int) = (lo until hi).flatMap { b -> LoraModels.ANIMA.layers.map { "[\"${it.path}\", $b]" } }.joinToString(",")
+
+    @Test fun aLayoutInAnimasOrderGivesAnimasSlotsWithoutItsResidualScale() {
+        val f = Lora.scan(res("tiny_kohya.safetensors"))
+        val rank = f.maxRank + 2
+        val dir = layoutDir("""{"version": 2, "rank": $rank, "prefix": "l", "pieces": {"part0.bin": [${animaEntries(0, 2)}]}}""")
+        val lay = Lora.npuLayout(dir) ?: return fail("version 2 not read")
+        val (pieces, bufs) = Lora.packNpuLayout(listOf(f to 0.7), lay, LoraModels.ANIMA)
+        assertArrayEquals(intArrayOf(0), pieces)
+        val (la, lb) = Lora.packSlots(f, 0, 2, rank, 0.7, 1.0)   // S = 1: the piece scales its own layers
+        for ((exp, buf) in listOf(la to bufs[0], lb to bufs[1])) {
+            val h = shorts(buf)
+            assertEquals(exp.size, h.size)
+            for (i in exp.indices) assertEquals("at $i", Lora.half(exp[i]), h[i])
+        }
+    }
+
+    @Test fun piecesAreNumberedByTheirFileNames() {
+        val f = Lora.scan(res("tiny_kohya.safetensors"))
+        val q = LoraModels.ANIMA.layers[0].path
+        val dir = layoutDir("""{"version": 2, "rank": 8, "pieces": {"b12.bin": [["$q", 1]], "b3.bin": [["$q", 0]]}}""")
+        val (pieces, bufs) = Lora.packNpuLayout(listOf(f to 1.0), Lora.npuLayout(dir)!!, LoraModels.ANIMA)
+        assertArrayEquals(intArrayOf(3, 12), pieces)
+        assertEquals(4, bufs.size)
+        // one region each: the q layer's inputs x rank, rank x its outputs
+        val sp = LoraModels.ANIMA.layers[0]
+        assertEquals(sp.inputs * 8, shorts(bufs[0]).size)
+        assertEquals(8 * sp.outputs, shorts(bufs[1]).size)
+    }
+
+    @Test fun animasOwnSlotsFileIsNotAVersion2Layout() {
+        assertEquals(null, Lora.npuLayout(layoutDir("""{"rank": 32, "cuts": [0, 7, 14, 21, 28], "s": 256}""")))
+        assertEquals(null, Lora.npuLayout(kotlin.io.path.createTempDirectory("none").toFile().apply { deleteOnExit() }))
+    }
+
+    @Test fun aLayoutRefusesMoreRankThanItHolds() {
+        val a = Lora.scan(res("tiny_kohya.safetensors"))
+        val dir = layoutDir("""{"version": 2, "rank": ${a.maxRank}, "pieces": {"part0.bin": [${animaEntries(0, 2)}]}}""")
+        try {
+            Lora.packNpuLayout(listOf(a to 1.0, a to 1.0), Lora.npuLayout(dir)!!, LoraModels.ANIMA)
+            fail("two LoRAs should not fit slots of one LoRA's rank")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message, e.message!!.contains("together have rank") && e.message!!.contains("Anima"))
+        }
+    }
 }

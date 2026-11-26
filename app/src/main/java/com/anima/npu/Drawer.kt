@@ -11,6 +11,27 @@ import java.io.File
 object Drawer {
     /** Anima's AI-chip LoRA slots of the last drawing with LoRAs, by what they were made from (Lora.packNpu). */
     @Volatile private var npuSlotsCache: Pair<String, Array<java.nio.ByteBuffer>>? = null
+    /** The same for the other models (Lora.packNpuLayout): their pieces and slots. */
+    @Volatile private var modelSlotsCache: Pair<String, Pair<IntArray, Array<java.nio.ByteBuffer>>>? = null
+
+    /** LoRAs for [model]'s next drawing on the AI chip: laid into its download's slots and handed to the engine, or
+     *  cleared when there are none. */
+    private fun npuModelLoras(ctx: Context, model: String, loras: List<Pair<File, Float>>) {
+        if (loras.none { it.second != 0f }) { modelSlotsCache = null; Engine.setModelLoras(null, null); return }
+        val spec = LoraModels.byId(model) ?: error("$model can't use LoRAs")
+        val dir = ModelStore.byId(model).modelDir(ctx)
+        val lay = Lora.npuLayout(dir) ?: error(Loras.refusal(model, false)!!)
+        // the same LoRAs at the same strengths as last time: the slots made then
+        val key = "$model ${dir.absolutePath} ${File(dir, "lora_slots.json").lastModified()} " +
+            loras.joinToString { (f, st) -> "${f.absolutePath}:${f.length()}:${f.lastModified()}:$st" }
+        val t0 = System.currentTimeMillis()
+        val (pieces, bufs) = modelSlotsCache?.takeIf { it.first == key }?.second ?: try {
+            modelSlotsCache = null   // let the old buffers go before making new ones
+            Lora.packNpuLayout(loras.map { (f, st) -> Lora.scan(f, spec) to st.toDouble() }, lay, spec).also { modelSlotsCache = key to it }
+        } catch (e: IllegalArgumentException) { error(e.message ?: "This LoRA does not fit ${spec.title}") }
+        android.util.Log.i("anima", "$model LoRA slots ready in ${System.currentTimeMillis() - t0} ms (${pieces.size} pieces)")
+        Engine.setModelLoras(pieces, bufs)?.let { error(it) }
+    }
     data class Result(val bitmap: Bitmap, val entry: Gallery.Entry, val ms: Long)
 
     /** [progress] gets (step, total): step 0 while reading the prompt. Throws with the engine's message on failure. */
@@ -98,7 +119,7 @@ object Drawer {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 KleinTokens.init(GpuEngine.kleinDir(ctx))   // the graphics download carries its own word list
                 GpuEngine.kleinGenerate(ctx, KleinTokens.encode(j.prompt), j.seed, plan, w, h, src?.let { guidePixels(it, w, h) }, p, loras)
-            } else { ai(); Engine.kleinGenerate(KleinTokens.encode(j.prompt), j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) }, p) }
+            } else { ai(); npuModelLoras(ctx, "klein", loras); Engine.kleinGenerate(KleinTokens.encode(j.prompt), j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) }, p) }
             "krea" -> {
                 if (src != null) error("Krea only draws from text: clear the picture to edit")
                 if (GpuEngine.useForKrea(ctx)) {

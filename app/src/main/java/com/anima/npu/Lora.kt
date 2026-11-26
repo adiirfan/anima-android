@@ -421,4 +421,79 @@ object Lora {
         } finally { rafs.forEach { it.close() } }
         return out.toTypedArray()
     }
+
+    /**
+     * The LoRA slots of another model's AI-chip download (lora_slots.json version 2, beside its pieces): the [rank], and
+     * per drawing piece (its number = the one in its file name, part3.bin -> 3) the LoRA layers it holds, in order, as
+     * (layer path as in [LoraModels], block). Each piece maps the slots onto its own weights, so they are packed in
+     * the LoRA file's layout with no per-model scales.
+     */
+    class NpuLayout(val rank: Int, val pieces: List<Pair<Int, List<Pair<String, Int>>>>)
+
+    fun npuLayout(dir: File): NpuLayout? {
+        val f = File(dir, "lora_slots.json")
+        if (!f.isFile) return null
+        return try {
+            val o = JSONObject(f.readText())
+            if (o.optInt("version", 1) != 2) return null
+            val p = o.getJSONObject("pieces")
+            val pieces = p.keys().asSequence().map { name ->
+                val e = p.getJSONArray(name)
+                val n = Regex("\\d+").find(name)?.value?.toInt() ?: error("piece $name has no number")
+                n to List(e.length()) { i -> e.getJSONArray(i).let { it.getString(0) to it.getInt(1) } }
+            }.sortedBy { it.first }.toList()
+            NpuLayout(o.getInt("rank"), pieces)
+        } catch (e: Exception) { null }
+    }
+
+    /**
+     * The slots of every piece for [set] (LoRA, strength), ready for Engine.setModelLoras: the piece numbers, and
+     * [A, B] per piece as fp16 direct buffers (A: rows = the piece's layers' inputs one after another x rank; B: rank x
+     * their outputs). Several LoRAs sit side by side in the rank; more than the slots hold is refused.
+     */
+    fun packNpuLayout(set: List<Pair<Found, Double>>, lay: NpuLayout, model: ModelSpec): Pair<IntArray, Array<ByteBuffer>> {
+        val used = set.filter { it.second != 0.0 }
+        val rank = lay.rank
+        val spec = model.layers.associateBy { it.path }
+        val sum = HashMap<Pair<String, Int>, Int>()
+        for ((f, _) in used) for (l in f.layers) { val k = l.spec.path to l.block; sum[k] = (sum[k] ?: 0) + l.rank }
+        sum.values.maxOrNull()?.let { if (it > rank) throw IllegalArgumentException(
+            (if (used.size > 1) "These LoRAs together have" else "This LoRA has") +
+            " rank $it, and ${model.title} on the AI chip takes at most $rank. Use fewer LoRAs, or draw ${model.title} on the graphics chip.") }
+        val out = ArrayList<ByteBuffer>()
+        val rafs = used.map { RandomAccessFile(it.first.file, "r") }
+        try {
+            for ((_, entries) in lay.pieces) {
+                // where each (layer, block) region starts
+                val at = HashMap<Pair<String, Int>, Pair<Int, Int>>()
+                var rows = 0; var cols = 0
+                for (e in entries) {
+                    val sp = spec[e.first] ?: throw IllegalArgumentException("This ${model.title} download has a LoRA layer the app does not know: ${e.first}")
+                    at[e] = rows to cols; rows += sp.inputs; cols += sp.outputs
+                }
+                val a = ShortArray(rows * rank); val b = ShortArray(rank * cols)
+                val start = HashMap<Pair<String, Int>, Int>()
+                used.forEachIndexed { i, (found, strength) ->
+                    for (l in found.layers) {
+                        val key = l.spec.path to l.block
+                        val (ra, cb) = at[key] ?: continue
+                        val r0 = start[key] ?: 0
+                        start[key] = r0 + l.rank
+                        val sp = l.spec
+                        val down = floats(rafs[i], found.dataStart, l.down)   // (r, in)
+                        val up = floats(rafs[i], found.dataStart, l.up)       // (out, r)
+                        val scale = (l.alpha / l.rank * strength).toFloat()
+                        for (r in 0 until l.rank) {
+                            for (k in 0 until sp.inputs) a[(ra + k) * rank + r0 + r] = half(down[r * sp.inputs + k])
+                            val row = (r0 + r) * cols + cb
+                            for (o in 0 until sp.outputs) b[row + o] = half(up[o * l.rank + r] * scale)
+                        }
+                    }
+                }
+                for (arr in listOf(a, b)) out += ByteBuffer.allocateDirect(arr.size * 2).order(ByteOrder.nativeOrder())
+                    .also { it.asShortBuffer().put(arr) }
+            }
+        } finally { rafs.forEach { it.close() } }
+        return lay.pieces.map { it.first }.toIntArray() to out.toTypedArray()
+    }
 }

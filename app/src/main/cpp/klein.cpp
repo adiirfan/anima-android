@@ -1,4 +1,5 @@
 #include "klein.h"
+#include "npu_lora.h"
 
 #include <android/log.h>
 #include <fcntl.h>
@@ -51,6 +52,7 @@ bool runNamed(QnnGraph& g, const std::map<std::string, const float*>& in, const 
     std::vector<float*> op;
     for (auto& i : g.inputs()) {
         auto it = in.find(i.name);
+        if (it == in.end() && (i.name == "la" || i.name == "lb")) { ip.push_back(nullptr); continue; }  // LoRA slots, set in place
         if (it == in.end()) { *err = "piece needs unknown input " + i.name; return false; }
         ip.push_back(it->second);
     }
@@ -175,10 +177,11 @@ bool KleinPipeline::runText(const KleinRequest& req, std::vector<float> taps[3],
 }
 
 bool KleinPipeline::loadPart(int k, std::string* err) {
-    if (part_[k].loaded()) return true;
+    // a loaded piece still gets this drawing's LoRA slots (another LoRA, the same graph)
+    if (part_[k].loaded()) return npuLoraBind(part_[k], k, err);
     bool g = spill_ > 0 && dec_.loaded();
     const std::string path = dir_ + "/part" + std::to_string(k) + ".bin";
-    if (part_[k].load(path, err, g, g ? dec_.context() : nullptr, 0, graph_)) return true;
+    if (part_[k].load(path, err, g, g ? dec_.context() : nullptr, 0, graph_)) return npuLoraBind(part_[k], k, err);
     // The AI chip's memory is full (768 edits on the 8 Elite Gen 5 build): the reader's pieces have done their work for
     // this picture, so give their memory back and try once more. The next picture loads them again.
     bool freed = false;
@@ -186,7 +189,7 @@ bool KleinPipeline::loadPart(int k, std::string* err) {
     if (!freed) return false;
     LOGW("piece %d did not fit (%s); freed the reader and trying again", k, err->c_str());
     err->clear();
-    return part_[k].load(path, err, g, g ? dec_.context() : nullptr, 0, graph_);
+    return part_[k].load(path, err, g, g ? dec_.context() : nullptr, 0, graph_) && npuLoraBind(part_[k], k, err);
 }
 
 KleinResult KleinPipeline::generate(const KleinRequest& req, const std::function<void(int, int)>& progress) {
@@ -197,7 +200,9 @@ KleinResult KleinPipeline::generate(const KleinRequest& req, const std::function
     if (W % 16 || H % 16) { err = "size must be a multiple of 16"; return res; }
     if (edit && req.edit.size() != (size_t)W * H) { err = "picture to edit has the wrong size"; return res; }
     std::string key = std::to_string(W) + "x" + std::to_string(H);
-    std::string g = (edit ? "e" : "s") + key;
+    std::string g;
+    // with LoRAs: the pieces' LoRA twins "ls..." / "le..." (same weights, two more inputs)
+    if (!npuLoraGraph(dir_ + "/part0.bin", (edit ? "e" : "s") + key, "Klein", &g, &err)) return res;
     if (g != graph_) { release(); graph_ = g; }  // pieces hold one graph each: another size / mode reloads them
     if (mode_ != 0) { for (auto& p : part_) p.release(); dec_.release(); }
 
