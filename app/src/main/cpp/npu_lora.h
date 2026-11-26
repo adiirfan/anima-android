@@ -28,9 +28,11 @@ bool npuLoraGraph(const std::string& file, const std::string& plain, const char*
 bool npuLoraBind(QnnGraph& g, int k, std::string* err);
 
 // For the engines that keep every input in shared memory (QnnCtx: Qwen, Fibo, MOSS): input [i] of graph [g] is a LoRA
-// slot ("la" / "lb") of the block numbered after the graph name's last "_" (lprefix_12 -> 12). It gets its own
-// shared buffer per block from [buf] ("la_12"), filled from that block's slots when they changed, and is bound.
-// False with err set when the block has no slots or they have another size.
-bool npuLoraBindCtx(QnnCtx& c, QnnCtx::Graph& g, size_t i, const std::function<Shm&(const std::string&, size_t, std::string*)>& buf,
+// slot ("la" / "lb") of drawing piece [k]. It gets its own shared buffer per piece from [buf] ("la_12"), filled from
+// that piece's slots when they changed, and is bound. False with err set when the piece has no slots or they have
+// another size.
+bool npuLoraBindCtx(QnnCtx& c, QnnCtx::Graph& g, size_t i, int k, const std::function<Shm&(const std::string&, size_t, std::string*)>& buf,
                     std::map<std::string, uint64_t>* filled, std::string* err);
+// A graph is the LoRA kind ("l" + a plain name) exactly when LoRAs are set: the other kind is never run nor bound.
+inline bool loraKindWanted(const std::string& g) { return !g.empty() && (g[0] == 'l') == npuLorasSet(); }
 inline bool isLoraInput(const std::string& n) { return n == "la" || n == "lb"; }

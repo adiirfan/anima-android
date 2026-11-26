@@ -280,4 +280,12 @@ class LoraTest {
             assertTrue(e.message, e.message!!.contains("together have rank") && e.message!!.contains("Anima"))
         }
     }
+
+    @Test fun aFileWithoutANumberTakesItsNumberFromTheIds() {
+        val f = Lora.scan(res("tiny_kohya.safetensors"))
+        val q = LoraModels.ANIMA.layers[0].path
+        val dir = layoutDir("""{"version": 2, "rank": 8, "ids": {"fprep.bin": 1000}, "pieces": {"fprep.bin": [["$q", 0]], "fd2.bin": [["$q", 1]]}}""")
+        val (pieces, _) = Lora.packNpuLayout(listOf(f to 1.0), Lora.npuLayout(dir)!!, LoraModels.ANIMA)
+        assertArrayEquals(intArrayOf(2, 1000), pieces)
+    }
 }

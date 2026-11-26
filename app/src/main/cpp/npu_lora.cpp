@@ -37,11 +37,9 @@ bool npuLoraBind(QnnGraph& g, int k, std::string* err) {
     return true;
 }
 
-bool npuLoraBindCtx(QnnCtx& c, QnnCtx::Graph& g, size_t i, const std::function<Shm&(const std::string&, size_t, std::string*)>& buf,
+bool npuLoraBindCtx(QnnCtx& c, QnnCtx::Graph& g, size_t i, int k, const std::function<Shm&(const std::string&, size_t, std::string*)>& buf,
                     std::map<std::string, uint64_t>* filled, std::string* err) {
     const std::string& name = g.inNames[i];
-    size_t us = g.name.rfind('_');
-    int k = us == std::string::npos ? -1 : atoi(g.name.c_str() + us + 1);
     auto it = g_npuLoras.find(k);
     if (it == g_npuLoras.end()) { *err = "no LoRA slots for drawing block " + std::to_string(k) + " (graph " + g.name + ")"; return false; }
     bool a = name == "la";

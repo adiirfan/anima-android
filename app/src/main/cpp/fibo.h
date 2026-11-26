@@ -47,6 +47,7 @@ private:
     std::string dir_;
     int ahead_ = 1;   // files loading ahead (FIBO_AHEAD)
     std::map<std::string, Shm> bufs_;
+    std::map<std::string, uint64_t> loraFilled_;   // per-piece LoRA slot buffers: the hand-over they hold (npu_lora.h)
     std::mutex bufMutex_;
     const int8_t* table_ = nullptr;
     const float* scale_ = nullptr;

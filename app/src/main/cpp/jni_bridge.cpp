@@ -434,6 +434,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_fiboGenerate(JNIEnv* env, 
     g_fibo->sampling = takeSampling();
     bool ok = g_fibo->generate(ints(env, ids), (uint64_t)seed, rgb.data(), &g_fiboLast, &err,
                                [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropModelLoras(env);   // one drawing only
     g_error = ok ? "" : err;
     if (g_releaseLater) { g_pipe.release(); g_klein.release(); if (g_qimg) g_qimg->release(); g_fibo->release(); g_releaseLater = false; }
     if (!ok) return nullptr;

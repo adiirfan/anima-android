@@ -104,7 +104,7 @@ object Drawer {
                 if (GpuEngine.useForFibo(ctx)) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     GpuEngine.fiboGenerate(ctx, j.prompt, j.seed, e, plan, p, loras)
-                } else { ai(); Engine.fiboGenerate(QwenImageTokens.encodeFibo(j.prompt), j.seed, e, p) }
+                } else { ai(); npuModelLoras(ctx, "fibo", loras); Engine.fiboGenerate(QwenImageTokens.encodeFibo(j.prompt), j.seed, e, p) }
             }
             "qwen" -> if (GpuEngine.useForQwen(ctx)) {
                 if (src != null) error("Editing with Qwen-Image needs the AI-chip version: the graphics-chip version only draws from text")

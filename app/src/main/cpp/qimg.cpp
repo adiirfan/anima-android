@@ -105,7 +105,9 @@ bool QwenImage::bindAll(QnnCtx& c, std::string* err) {
                 // LoRA slots: a buffer of their own per block, filled from this drawing's slots
                 if (io == 0 && isLoraInput(names[i])) {
                     auto b = [this](const std::string& k, size_t n, std::string* e) -> Shm& { return buf(k, n, e); };
-                    if (!npuLoraBindCtx(c, g, i, b, &loraFilled_, err)) return false;
+                    size_t us = g.name.rfind('_');   // lprefix_12 -> block 12
+                    int k = us == std::string::npos ? -1 : atoi(g.name.c_str() + us + 1);
+                    if (!npuLoraBindCtx(c, g, i, k, b, &loraFilled_, err)) return false;
                     continue;
                 }
                 std::string key = (dec ? "dec_" : "") + names[i];

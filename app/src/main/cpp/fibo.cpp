@@ -1,4 +1,5 @@
 #include "fibo.h"
+#include "npu_lora.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -89,16 +90,28 @@ Shm& Fibo::buf(const std::string& key, size_t bytes, std::string* err) {
 }
 
 bool Fibo::bindAll(QnnCtx& c, std::string* err, const std::string& prefix) {
-    for (auto& g : c.graphs())
+    for (auto& g : c.graphs()) {
+        // drawing graphs (f<k>, c<k>, prep) come with LoRA twins (lf<k>, lc<k>, lprep): only the kind this drawing
+        // runs is bound
+        bool drawing = g.name == "prep" || g.name == "lprep" || ((g.name[0] == 'f' || g.name[0] == 'c' || g.name[0] == 'l') &&
+                       g.name.size() > 1 && (isdigit((unsigned char)g.name.back())));
+        if (drawing && !loraKindWanted(g.name)) continue;
         for (int io = 0; io < 2; io++) {
             auto& names = io ? g.outNames : g.inNames;
             auto& bytes = io ? g.outBytes : g.inBytes;
             for (size_t i = 0; i < names.size(); i++) {
+                if (io == 0 && isLoraInput(names[i])) {   // LoRA slots: their own buffer per piece (prep = 1000)
+                    int k = g.name.find("prep") != std::string::npos ? 1000 : atoi(g.name.c_str() + g.name.find_first_of("0123456789"));
+                    auto b = [this](const std::string& key, size_t n, std::string* e) -> Shm& { return buf(key, n, e); };
+                    if (!npuLoraBindCtx(c, g, i, k, b, &loraFilled_, err)) return false;
+                    continue;
+                }
                 Shm& s = buf(prefix + streamKey(names[i]), bytes[i], err);
                 if (!err->empty()) return false;
                 if (!c.bind(g, io == 0, i, s, err)) return false;
             }
         }
+    }
     return true;
 }
 
@@ -107,6 +120,12 @@ bool Fibo::runFile(const std::string& name, std::string* err, const std::string&
     QnnCtx c;
     if (!c.load(dir_ + "/" + name, err) || !bindAll(c, err, prefix)) return false;
     if (c.graphs().empty()) { *err = name + " has no graph"; return false; }
+    // fprep.bin: "prep", or its LoRA twin "lprep" when LoRAs are set
+    for (auto& g : c.graphs()) if (g.name == "prep" || g.name == "lprep") {
+        if (!loraKindWanted(g.name)) continue;
+        return c.exec(g, err);
+    }
+    if (npuLorasSet() && name == "fprep.bin") { *err = "This Fibo download has no room for LoRAs on the AI chip. Update Fibo on the models page, or draw it on the graphics chip."; return false; }
     return c.exec(c.graphs()[0], err);
 }
 
@@ -340,12 +359,20 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
             ts[k] = (_Float16)std::cos(a); ts[128 + k] = (_Float16)std::sin(a);
         }
         if (call > 0) memcpy(bufs_["xg0"].p, xg0.data(), xg0.size() * 2);
-        auto run = [](QnnCtx& c, std::string* e) { return c.exec(c.graphs()[0], e); };
         // blocks 2-45 hold two versions: f<k> (the whole block, also keeps the gist and edit-picture keys/values
         // kgc/vgc/krc/vrc<k>) for the first model run, and c<k> (only the picture rows, reusing those) for the later
-        // runs, about a third faster. Only the one needed is loaded; files with one version always run it.
+        // runs, about a third faster. Only the one needed is loaded; files with one version always run it. With
+        // LoRAs their twins lf<k> / lc<k>.
+        const std::string L = npuLorasSet() ? "l" : "";
         const char want = call == 0 ? 'f' : 'c';
-        auto keep = [want](const std::string& g) { return !g.empty() && g[0] == want; };
+        auto keep = [want, L](const std::string& g) { return g.size() > L.size() && g.compare(0, L.size(), L) == 0 && g[L.size()] == want && loraKindWanted(g); };
+        auto run = [want, L](QnnCtx& c, std::string* e) {
+            QnnCtx::Graph* pick = nullptr;
+            for (auto& g : c.graphs()) if (loraKindWanted(g.name) && g.name.size() > L.size() && g.name[L.size()] == want) pick = &g;
+            if (!pick) for (auto& g : c.graphs()) if (loraKindWanted(g.name) && g.name.size() > L.size() && g.name[L.size()] == 'f') pick = &g;
+            if (!pick) { *e = L.empty() ? "a drawing file has no graph to run" : "This Fibo download has no room for LoRAs on the AI chip. Update Fibo on the models page, or draw it on the graphics chip."; return false; }
+            return c.exec(*pick, e);
+        };
         if (!pipeline(ps, run, &r->msSwapLoad, err, keep)) return false;
         LOGI("model run %d done (sigma %.4f)", call + 1, sd);
         auto* vel = (const _Float16*)bufs_["vel"].p;

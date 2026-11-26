@@ -437,9 +437,12 @@ object Lora {
             val o = JSONObject(f.readText())
             if (o.optInt("version", 1) != 2) return null
             val p = o.getJSONObject("pieces")
+            // a file name without a number (Fibo's fprep.bin) has its number in "ids"
+            val ids = o.optJSONObject("ids")
             val pieces = p.keys().asSequence().map { name ->
                 val e = p.getJSONArray(name)
-                val n = Regex("\\d+").find(name)?.value?.toInt() ?: error("piece $name has no number")
+                val n = ids?.optInt(name, -1)?.takeIf { it >= 0 }
+                    ?: Regex("\\d+").find(name)?.value?.toInt() ?: error("piece $name has no number")
                 n to List(e.length()) { i -> e.getJSONArray(i).let { it.getString(0) to it.getInt(1) } }
             }.sortedBy { it.first }.toList()
             NpuLayout(o.getInt("rank"), pieces)
