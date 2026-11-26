@@ -486,6 +486,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_mossGenerate(JNIEnv* env, 
     g_moss->sampling = takeSampling();
     bool ok = g_moss->generate(c.data(), (int)(c.size() / 4096), u.data(), (int)(u.size() / 4096), (uint64_t)seed,
                                &g_mossLast, &err, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropModelLoras(env);   // one drawing only
     g_error = ok ? "" : err;
     if (g_releaseLater) { g_pipe.release(); g_klein.release(); if (g_qimg) g_qimg->release(); g_moss->release(); g_releaseLater = false; }
     if (!ok) return nullptr;
@@ -536,6 +537,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_wanGenerate(JNIEnv* env, j
     g_wan->sampling = takeSampling();
     bool ok = g_wan->generate(r.data(), (int)(r.size() / 4096), px.data(), (uint64_t)seed, &g_wanLast, &err,
                               [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropModelLoras(env);   // one drawing only
     g_error = ok ? "" : err;
     if (g_releaseLater) { g_pipe.release(); g_klein.release(); if (g_qimg) g_qimg->release(); g_wan->release(); g_releaseLater = false; }
     if (!ok) return nullptr;

@@ -45,6 +45,7 @@ private:
     std::string dir_;
     int ahead_ = 2;   // block files loading ahead (MOSS_AHEAD)
     std::map<std::string, Shm> bufs_;
+    std::map<std::string, uint64_t> loraFilled_;   // LoRA slot buffers: the hand-over each was filled from
     bool ready_ = false;
     bool euler_ = false;   // sampler.txt says "euler": the 8-step add-on build, plain flow steps, prompt pass only
 };

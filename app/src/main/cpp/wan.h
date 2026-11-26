@@ -52,5 +52,6 @@ private:
     int ahead_ = 2;     // most blocks loading while one runs (WAN_AHEAD); fewer when memory is short
     int look_ = -1;     // blocks loaded ahead on this phone, measured on the first step (-1: not yet)
     std::map<std::string, Shm> bufs_;
+    std::map<std::string, uint64_t> loraFilled_;   // LoRA slot buffers: the hand-over each was filled from
     bool ready_ = false;
 };

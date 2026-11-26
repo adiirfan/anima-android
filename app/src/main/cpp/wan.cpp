@@ -1,5 +1,6 @@
 #include "wan.h"
 #include "QnnTypeMacros.hpp"
+#include "npu_lora.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -130,25 +131,50 @@ Shm& Wan::buf(const std::string& key, size_t bytes, std::string* err) {
     return bufs_[key] = s;
 }
 
+// A graph with a LoRA twin: the blocks "w<k>" and the prompt keys/values "prep"; their twins are "l" + the name (same
+// weights, two more inputs la, lb).
+static bool isDrawGraph(const std::string& g) {
+    if (g == "prep" || g == "lprep") return true;
+    size_t at = g.size() > 1 && g[0] == 'l' ? 1 : 0;
+    if (g.size() < at + 2 || g[at] != 'w') return false;
+    for (size_t j = at + 1; j < g.size(); j++) if (!isdigit((unsigned char)g[j])) return false;
+    return true;
+}
+
+// The graph to run from a file: the drawing graph of the kind this clip wants, else the file's only graph.
+static QnnCtx::Graph* runGraph(QnnCtx& c) {
+    for (auto& g : c.graphs()) if (isDrawGraph(g.name) && loraKindWanted(g.name)) return &g;
+    return c.graphs().empty() ? nullptr : &c.graphs()[0];
+}
+
 bool Wan::bindAll(QnnCtx& c, std::string* err) {
-    for (auto& g : c.graphs())
+    for (auto& g : c.graphs()) {
+        if (isDrawGraph(g.name) && !loraKindWanted(g.name)) continue;   // the other kind is never run
         for (int io = 0; io < 2; io++) {
             auto& names = io ? g.outNames : g.inNames;
             auto& bytes = io ? g.outBytes : g.inBytes;
             for (size_t i = 0; i < names.size(); i++) {
+                if (io == 0 && isLoraInput(names[i])) {   // LoRA slots: their own buffer per piece (prep = 1000)
+                    int k = g.name.find("prep") != std::string::npos ? 1000 : atoi(g.name.c_str() + g.name.find_first_of("0123456789"));
+                    auto b = [this](const std::string& key, size_t n, std::string* e) -> Shm& { return buf(key, n, e); };
+                    if (!npuLoraBindCtx(c, g, i, k, b, &loraFilled_, err)) return false;
+                    continue;
+                }
                 Shm& s = buf(streamKey(names[i]), bytes[i], err);
                 if (!err->empty()) return false;
                 if (!c.bind(g, io == 0, i, s, err)) return false;
             }
         }
+    }
     return true;
 }
 
 bool Wan::runFile(const std::string& name, std::string* err) {
     QnnCtx c;
     if (!c.load(dir_ + "/" + name, err) || !bindAll(c, err)) return false;
-    if (c.graphs().empty()) { *err = name + " has no graph"; return false; }
-    return c.exec(c.graphs()[0], err);
+    QnnCtx::Graph* g = runGraph(c);
+    if (!g) { *err = name + " has no graph"; return false; }
+    return c.exec(*g, err);
 }
 
 bool Wan::init(const std::string& dir, const std::string& libDir, std::string* err) {
@@ -206,6 +232,10 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
     }
     // ---- the prompt -> every block's keys/values (kept for all steps)
     {
+        // LoRAs on the AI chip need the pieces' LoRA twins: a download from before them says so before the prompt is read
+        std::string lg;
+        if (!npuLoraGraph(dir_ + "/prep.bin", "prep", "Wan", &lg, err) || !npuLoraGraph(dir_ + "/w0.bin", "w0", "Wan", &lg, err))
+            return false;
         Shm& cx = buf("ctx", (size_t)T * TXT * 2, err);
         if (!err->empty()) return false;
         auto* x = (_Float16*)cx.p;
@@ -327,7 +357,9 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
             if (!loads[k].get()) { *err = errs[k]; ok = false; break; }
             r->msLoadWait += nowMs() - tw;
             if (look_ > 0 && next < NB) start(next++);
-            if (!bindAll(*ctxs[k], err) || !ctxs[k]->exec(ctxs[k]->graphs()[0], err)) ok = false;
+            QnnCtx::Graph* g = runGraph(*ctxs[k]);
+                if (!g) { *err = paths[k] + " has no graph"; ok = false; break; }
+                if (!bindAll(*ctxs[k], err) || !ctxs[k]->exec(*g, err)) ok = false;
             ctxs[k].reset();
             if (look_ == 0 && next < NB) start(next++);   // no room for two: the next loads once this one is gone
         }

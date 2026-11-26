@@ -1,4 +1,5 @@
 #include "moss.h"
+#include "npu_lora.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -81,17 +82,39 @@ Shm& Moss::buf(const std::string& key, size_t bytes, std::string* err) {
     return bufs_[key] = s;
 }
 
+// A block graph: "m<k>", or its LoRA twin "lm<k>" (same weights, two more inputs la, lb).
+static bool isBlockGraph(const std::string& g) {
+    size_t at = g.size() > 1 && g[0] == 'l' ? 1 : 0;
+    if (g.size() < at + 2 || g[at] != 'm') return false;
+    for (size_t j = at + 1; j < g.size(); j++) if (!isdigit((unsigned char)g[j])) return false;
+    return true;
+}
+
+// The block graph this drawing runs: the LoRA twin when LoRAs are set.
+static QnnCtx::Graph* blockGraph(QnnCtx& c) {
+    for (auto& g : c.graphs()) if (isBlockGraph(g.name) && loraKindWanted(g.name)) return &g;
+    return c.graphs().empty() ? nullptr : &c.graphs()[0];
+}
+
 bool Moss::bindAll(QnnCtx& c, std::string* err, const std::string& prefix) {
-    for (auto& g : c.graphs())
+    for (auto& g : c.graphs()) {
+        if (isBlockGraph(g.name) && !loraKindWanted(g.name)) continue;   // the other kind is never run
         for (int io = 0; io < 2; io++) {
             auto& names = io ? g.outNames : g.inNames;
             auto& bytes = io ? g.outBytes : g.inBytes;
             for (size_t i = 0; i < names.size(); i++) {
+                if (io == 0 && isLoraInput(names[i])) {   // LoRA slots: their own buffer per block, shared by both passes
+                    int k = atoi(g.name.c_str() + g.name.find_first_of("0123456789"));
+                    auto b = [this](const std::string& key, size_t n, std::string* e) -> Shm& { return buf(key, n, e); };
+                    if (!npuLoraBindCtx(c, g, i, k, b, &loraFilled_, err)) return false;
+                    continue;
+                }
                 Shm& s = buf(prefix + streamKey(names[i]), bytes[i], err);
                 if (!err->empty()) return false;
                 if (!c.bind(g, io == 0, i, s, err)) return false;
             }
         }
+    }
     return true;
 }
 
@@ -182,6 +205,10 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
     if (sig[0] != 1.0) for (auto& v : z) v *= (float)sig[0];   // a schedule that starts below full noise
     std::vector<std::string> paths;
     for (int k = 0; k < NB; k++) paths.push_back(dir_ + "/md" + std::to_string(k) + ".bin");
+    {   // LoRAs on the AI chip need the blocks' LoRA twins: a download from before them says so now, not mid-drawing
+        std::string g;
+        if (!npuLoraGraph(paths[0], "m0", "MOSS-Image", &g, err)) return false;
+    }
     samp::Hooks hk;
     hk.erSdeFirst = sampling.erFirst;
     hk.noise = [&](std::vector<float>& n) { for (auto& v : n) v = nd(rng); };
@@ -246,7 +273,9 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
                     }
                     continue;
                 }
-                if (!bindAll(*ctxs[k], err, pf) || !ctxs[k]->exec(ctxs[k]->graphs()[0], err)) ok = false;
+                QnnCtx::Graph* g = blockGraph(*ctxs[k]);
+                if (!g) { *err = paths[k] + " has no graph"; ok = false; break; }
+                if (!bindAll(*ctxs[k], err, pf) || !ctxs[k]->exec(*g, err)) ok = false;
             }
             ctxs[k].reset();
         }

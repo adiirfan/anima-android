@@ -80,7 +80,7 @@ object Drawer {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 GpuEngine.wanGenerate(ctx, rows, e, j.seed, plan, p, loras)
             } else {
-                ai()
+                ai(); npuModelLoras(ctx, "wan", loras)
                 val all = Engine.wanGenerate(rows, rgb, j.seed, p) ?: error(Engine.lastError())
                 List(all.size / (w * h)) { f -> all.copyOfRange(f * w * h, (f + 1) * w * h) }
             }
@@ -97,7 +97,7 @@ object Drawer {
                 if (gpu) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras)
-                } else { ai(); Engine.mossGenerate(cond, unc, j.seed, p) }
+                } else { ai(); npuModelLoras(ctx, "moss", loras); Engine.mossGenerate(cond, unc, j.seed, p) }
             }
             "fibo" -> {
                 val e = src?.let { guidePixels(it, w, h) } ?: error("Fibo only edits pictures: choose a picture to edit")
