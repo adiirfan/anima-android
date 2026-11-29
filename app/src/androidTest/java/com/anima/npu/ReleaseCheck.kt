@@ -446,7 +446,7 @@ class ReleaseCheck {
             assertEquals("${c.name}: steps in the gallery", steps, e.steps)
             assertEquals("${c.name}: sampler in the gallery", "euler_ancestral", e.sampler)
             scrollTo(By.text("Usual"), "the Usual button").click()
-            need(By.textContains("(usual)"), "the usual sampler back")
+            scrollTo(By.textContains("(usual)"), "the usual sampler back")   // its row can move off the top once the note row goes
         }
     }
 
@@ -508,7 +508,7 @@ class ReleaseCheck {
             assertEquals("${c.name}: steps in the gallery", steps, e.steps)
             assertEquals("${c.name}: sampler in the gallery", "euler_ancestral", e.sampler)
             scrollTo(By.text("Usual"), "the Usual button").click()
-            need(By.textContains("(usual)"), "the usual sampler back")
+            scrollTo(By.textContains("(usual)"), "the usual sampler back")   // its row can move off the top once the note row goes
             scrollTo(By.text("Remove"), "the Remove button").click()
         }
     }
