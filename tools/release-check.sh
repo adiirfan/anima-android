@@ -17,7 +17,9 @@ OUT=build/release-check; mkdir -p $OUT
 LOG=$OUT/$HEAD.log; : > $LOG
 
 echo "== 1. quick checks and build"
-./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest -q 2>&1 | tee -a $LOG | grep -E "^e:|FAILED|tests completed" || true
+# stamped with a build number: a plain build is versionCode 1, and install -r silently keeps any newer test build
+# already on the phone, so the check would run the wrong app
+./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest -PappBuild=$(date +%s) -q 2>&1 | tee -a $LOG | grep -E "^e:|FAILED|tests completed" || true
 [ "${PIPESTATUS[0]}" = 0 ] || { echo "FAILED: the quick checks or the build (see $LOG)"; exit 1; }
 
 echo "== 2. download links"
@@ -36,8 +38,8 @@ for P in "${PHONES[@]}"; do
   if adb -s $P shell dumpsys activity services com.anima.npu | grep -q QueueService; then
     echo "FAILED: Anima is drawing on $NAME; try again when its queue is empty"; exit 1
   fi
-  adb -s $P install -r $APP > /dev/null      # -r keeps the downloaded models
-  adb -s $P install -r $TEST > /dev/null
+  adb -s $P install -r $APP | grep -q Success || { echo "FAILED: could not install the app on $NAME"; exit 1; }   # -r keeps the downloaded models
+  adb -s $P install -r $TEST | grep -q Success || { echo "FAILED: could not install the check on $NAME"; exit 1; }
   adb -s $P logcat -c
   adb -s $P shell am instrument -w -e class com.anima.npu.ReleaseCheck \
     com.anima.npu.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee $OUT/$HEAD.$P.txt | tail -15
