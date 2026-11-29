@@ -103,7 +103,8 @@ class ModelStore(
         val KLEIN = ModelStore(
             "klein", "FLUX.2 klein 4B",
             "FLUX.2 [klein] 4B is released by Black Forest Labs under the Apache 2.0 licence.",
-            "$HF/klein-4b-qnn-8elite/resolve/main/manifest.json", "$HF/klein-4b-qnn-8elite-gen5/resolve/main/manifest.json", "klein/",
+            // Gen 5: manifest3 lists the LoRA-only parts (files/lora/), which only this app can draw; older apps keep reading manifest.json
+            "$HF/klein-4b-qnn-8elite/resolve/main/manifest.json", "$HF/klein-4b-qnn-8elite-gen5/resolve/main/manifest3.json", "klein/",
             "$HF/klein-4b-gpu/resolve/main/manifest2.json")   // manifest2: the Vulkan layout (256-input blocks), as Anima
         val KREA = ModelStore(
             "krea", "Krea 2 Turbo",
