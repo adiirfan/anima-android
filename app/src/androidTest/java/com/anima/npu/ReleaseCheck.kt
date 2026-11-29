@@ -78,7 +78,9 @@ class ReleaseCheck {
         }
 
         @AfterClass @JvmStatic fun cleanUp() {
-            runCatching { Gallery.deleteMany(ctx, Gallery.list(ctx).filter { it.uri.toString() !in galleryBefore }) }
+            // -e keep 1: leave the pictures in the gallery to look at
+            if (InstrumentationRegistry.getArguments().getString("keep") == null)
+                runCatching { Gallery.deleteMany(ctx, Gallery.list(ctx).filter { it.uri.toString() !in galleryBefore }) }
             runCatching { Queue.store.remove(Queue.store.all().map { it.id }.toSet() - jobsBefore) }
             runCatching { chats().list().map { it.id }.filter { it !in chatsBefore }.forEach { chats().delete(it) } }
             runCatching { Look.set(ctx, lookBefore) }
@@ -326,7 +328,10 @@ class ReleaseCheck {
         return job
     }
 
-    private fun installed(id: String) = ModelStore.byId(id).let { it.offered && it.active(ctx).installed(ctx) != null }
+    /** -e models klein,wan limits the per-model checks to those models (a quick round on the phone). */
+    private val onlyModels = InstrumentationRegistry.getArguments().getString("models")?.split(",")?.map { it.trim() }?.toSet()
+    private fun installed(id: String) = (onlyModels == null || id in onlyModels) &&
+        ModelStore.byId(id).let { it.offered && it.active(ctx).installed(ctx) != null }
 
     private val menu by lazy { createChoices(File(ModelStore.QWEN.modelDir(ctx), "$NOCTQ_DIR/sp31.bin").isFile) }
 
