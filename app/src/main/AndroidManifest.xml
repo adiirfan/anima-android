@@ -36,6 +36,12 @@
             android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Draws queued pictures on the phone's AI chip" />
         </service>
+        <service
+            android:name=".InstallService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the app awake to check and install downloaded model files" />
+        </service>
         <activity
             android:name=".MainActivity"
             android:exported="true"

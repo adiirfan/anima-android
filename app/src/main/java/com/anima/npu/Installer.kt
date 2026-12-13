@@ -82,6 +82,7 @@ object Installer {
         }
         synchronized(jobs) { jobs[store.id] = job }
         job.start()
+        InstallService.kick(app)   // keeps the app from being frozen while it is off screen (see InstallService)
     }
 
     /** Stops one model's download; its files in Android's download queue are removed as the task ends. */
