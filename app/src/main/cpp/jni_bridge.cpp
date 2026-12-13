@@ -11,6 +11,7 @@
 #include "qimg.h"
 #include "fibo.h"
 #include "moss.h"
+#include "ideogram.h"
 #include "wan.h"
 #include "sampling.h"
 
@@ -26,6 +27,8 @@ Fibo* g_fibo = nullptr;        // Fibo 2.0 edit, created on first use
 FiboResult g_fiboLast;
 Moss* g_moss = nullptr;        // MOSS-Image, created on first use
 MossResult g_mossLast;
+Ideogram* g_ideogram = nullptr;   // Ideogram 4.6 dev, created on first use
+IdeogramResult g_ideogramLast;
 Wan* g_wan = nullptr;          // Wan 2.2 (clips), created on first use
 WanResult g_wanLast;
 std::mutex g_mu;
@@ -158,6 +161,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_generate(JNIEnv* env, jobj
     if (g_qimg) g_qimg->release();   // one model on the neural unit at a time
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
+    if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
     for (size_t i = 0; i < g_loraRefs.size(); i++) {
@@ -258,6 +262,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kleinGenerate(JNIEnv* env,
     if (g_qimg) g_qimg->release();
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
+    if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
     g_kleinLast = g_klein.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
@@ -307,6 +312,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kreaGenerate(JNIEnv* env, 
     if (g_qimg) g_qimg->release();
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
+    if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
     g_kreaLast = g_krea.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
@@ -350,6 +356,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_qwenGenerate(JNIEnv* env, 
     g_krea.release();
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
+    if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
     std::vector<uint8_t> rgb;
     if (edit) {
@@ -398,6 +405,7 @@ JNIEXPORT void JNICALL Java_com_anima_npu_Engine_release(JNIEnv*, jobject) {
     if (g_qimg) g_qimg->release();
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
+    if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
 }
 
@@ -470,6 +478,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_mossGenerate(JNIEnv* env, 
     std::lock_guard<std::mutex> l(g_mu);
     if (!g_moss) { g_error = "MOSS is not started"; return nullptr; }
     g_pipe.release();      // one model on the neural unit at a time
+    if (g_ideogram) g_ideogram->release();
     g_klein.release();
     g_krea.release();
     if (g_qimg) g_qimg->release();
@@ -494,6 +503,63 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_mossGenerate(JNIEnv* env, 
     jintArray out = env->NewIntArray((jsize)g_mossLast.argb.size());
     env->SetIntArrayRegion(out, 0, (jsize)g_mossLast.argb.size(), reinterpret_cast<const jint*>(g_mossLast.argb.data()));
     return out;
+}
+
+// ---- Ideogram 4.6 dev (ideogram.h): its own model folder; the prompt arrives already read by llama.cpp ----
+
+JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_ideogramInit(JNIEnv* env, jobject, jstring modelDir, jstring libDir) {
+    std::lock_guard<std::mutex> l(g_mu);
+    if (!g_ideogram) g_ideogram = new Ideogram();
+    std::string err;
+    if (!g_ideogram->init(str(env, modelDir), str(env, libDir), &err)) return env->NewStringUTF(err.c_str());
+    return nullptr;
+}
+
+// 768x768 ARGB pixels, or null (see lastError). feats: rows of 53248 numbers (the reader's 13 layers, interleaved);
+// edit: the picture to change (768 * 768 ARGB) or null for a new picture. progress.onStep(i, 12) as step i starts.
+JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_ideogramGenerate(JNIEnv* env, jobject, jfloatArray feats,
+                                                                        jintArray edit, jlong seed, jobject progress) {
+    std::lock_guard<std::mutex> l(g_mu);
+    if (!g_ideogram) { g_error = "Ideogram is not started"; return nullptr; }
+    g_pipe.release();      // one model on the neural unit at a time
+    g_klein.release();
+    g_krea.release();
+    if (g_qimg) g_qimg->release();
+    if (g_fibo) g_fibo->release();
+    if (g_wan) g_wan->release();
+    if (g_moss) g_moss->release();
+    std::vector<float> f(env->GetArrayLength(feats));
+    env->GetFloatArrayRegion(feats, 0, (jsize)f.size(), f.data());
+    std::vector<uint8_t> rgb;
+    if (edit) {
+        std::vector<int32_t> e = ints(env, edit);
+        if (e.size() != 768u * 768u) { g_error = "Ideogram edits 768x768 pictures only"; return nullptr; }
+        rgb.resize(e.size() * 3);
+        for (size_t i = 0; i < e.size(); i++) {
+            rgb[i * 3] = (uint8_t)(e[i] >> 16); rgb[i * 3 + 1] = (uint8_t)(e[i] >> 8); rgb[i * 3 + 2] = (uint8_t)e[i];
+        }
+    }
+    jmethodID onStep = env->GetMethodID(env->GetObjectClass(progress), "onStep", "(II)V");
+    g_ideogramLast = IdeogramResult();
+    std::string err;
+    g_ideogram->sampling = takeSampling();
+    bool ok = g_ideogram->generate(f.data(), (int)(f.size() / 53248), edit ? rgb.data() : nullptr, (uint64_t)seed,
+                                   &g_ideogramLast, &err, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
+    dropModelLoras(env);   // one drawing only
+    g_error = ok ? "" : err;
+    if (g_releaseLater) { g_pipe.release(); g_klein.release(); if (g_qimg) g_qimg->release(); g_ideogram->release(); g_releaseLater = false; }
+    if (!ok) return nullptr;
+    jintArray out = env->NewIntArray((jsize)g_ideogramLast.argb.size());
+    env->SetIntArrayRegion(out, 0, (jsize)g_ideogramLast.argb.size(), reinterpret_cast<const jint*>(g_ideogramLast.argb.data()));
+    return out;
+}
+
+// [prompt ms, picture-encode ms, drawing ms, decode ms, ms spent waiting for block files] of the last Ideogram picture.
+JNIEXPORT jdoubleArray JNICALL Java_com_anima_npu_Engine_ideogramTimes(JNIEnv* env, jobject) {
+    double t[5] = {g_ideogramLast.msText, g_ideogramLast.msEncode, g_ideogramLast.msSteps, g_ideogramLast.msDecode, g_ideogramLast.msLoadWait};
+    jdoubleArray r = env->NewDoubleArray(5);
+    env->SetDoubleArrayRegion(r, 0, 5, t);
+    return r;
 }
 
 // [prompt ms, drawing ms, decode ms, ms spent waiting for block files] of the last MOSS picture.
@@ -527,6 +593,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_wanGenerate(JNIEnv* env, j
     if (g_qimg) g_qimg->release();
     if (g_fibo) g_fibo->release();
     if (g_moss) g_moss->release();
+    if (g_ideogram) g_ideogram->release();
     std::vector<float> r(env->GetArrayLength(rows));
     env->GetFloatArrayRegion(rows, 0, (jsize)r.size(), r.data());
     std::vector<uint8_t> px(env->GetArrayLength(rgb));

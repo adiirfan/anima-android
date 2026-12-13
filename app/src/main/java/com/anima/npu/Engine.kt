@@ -122,6 +122,18 @@ object Engine {
     /** [prompt ms, drawing ms, decode ms, block-load wait ms] of the last MOSS picture. */
     external fun mossTimes(): DoubleArray
 
+    // ---- Ideogram 4.6 dev (models/ideogram): 768x768 pictures and edits from a prompt read by [IdeogramReader] ----
+
+    /** Checks the Ideogram files; returns an error message or null. */
+    external fun ideogramInit(modelDir: String, libDir: String): String?
+
+    /** 768*768 ARGB pixels, or null (then see [lastError]). [feats]: rows of 53248 from [IdeogramReader.read]; [edit]:
+     *  the picture to change (768*768 ARGB), or null for a new picture. */
+    external fun ideogramGenerate(feats: FloatArray, edit: IntArray?, seed: Long, progress: Progress): IntArray?
+
+    /** [prompt ms, picture-encode ms, drawing ms, decode ms, block-load wait ms] of the last Ideogram picture. */
+    external fun ideogramTimes(): DoubleArray
+
     // ---- Wan 2.2 TI2V-5B Turbo (models/wan): a 17-frame 768x768 clip from a picture, prompt read by [WanReader] ----
 
     /** Checks the Wan files; returns an error message or null. */
