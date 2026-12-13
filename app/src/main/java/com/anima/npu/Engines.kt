@@ -20,7 +20,7 @@ object Engines {
     private var krea = false
     private var qwen: String? = null   // the Qwen drawing model it was started with ("qwen" or "noctq")
     private var fibo = false
-    private var moss = false
+    private var mossDir: String? = null   // the MOSS folder the engine has loaded, if any
     private var wan = false
     var memoryMode = 1
         private set
@@ -105,12 +105,15 @@ object Engines {
         }
     }
 
-    /** MOSS-Image, from its own folder (its reader is llama.cpp, started per picture by [MossReader]). */
-    suspend fun ensureMoss(): String? = lock.withLock {
+    /** MOSS-Image or MOSS Base, from [store]'s folder (the reader runs per picture in [MossReader]). One is
+     *  loaded at a time: asking for the other starts it from its own folder. */
+    suspend fun ensureMoss(store: ModelStore): String? = lock.withLock {
         withContext(Dispatchers.Default) {
-            if (moss) return@withContext null
-            Engine.mossInit(ModelStore.MOSS.modelDir(app).absolutePath, libDir)?.let { return@withContext it }
-            moss = true
+            val dir = store.modelDir(app).absolutePath
+            if (mossDir == dir) return@withContext null
+            mossDir = null
+            Engine.mossInit(dir, libDir)?.let { return@withContext it }
+            mossDir = dir
             null
         }
     }
@@ -133,7 +136,7 @@ object Engines {
 
     /** After a model download: the engine reads its files afresh next time. */
     fun invalidate(model: String) {
-        when (model) { "klein" -> klein = false; "krea" -> krea = false; "qwen" -> qwen = null; "fibo" -> fibo = false; "moss" -> moss = false; "wan" -> wan = false; else -> anima = false }
+        when (model) { "klein" -> klein = false; "krea" -> krea = false; "qwen" -> qwen = null; "fibo" -> fibo = false; "moss", "moss-base" -> mossDir = null; "wan" -> wan = false; else -> anima = false }
     }
 
     fun release() = Engine.release()

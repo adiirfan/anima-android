@@ -138,12 +138,21 @@ bool Moss::init(const std::string& dir, const std::string& libDir, std::string* 
         if (fscanf(f, "%31s", s) == 1) euler_ = std::string(s) == "euler";
         fclose(f);
     }
-    LOGI("MOSS ready, %s", euler_ ? "8-step add-on build (Euler, no guidance)" : "25-step ER-SDE with guidance");
+    slg_ = !euler_;
+    if (FILE* f = fopen((dir + "/guide.txt").c_str(), "r")) {
+        char w[16] = {0};
+        int b = SLG_BLOCK; double e = SLG_END;
+        slg_ = fscanf(f, "%15s %d %lf", w, &b, &e) == 3 && std::string(w) == "slg" && b >= 0 && b < NB;
+        if (slg_) { slgBlock_ = b; slgEnd_ = e; }
+        fclose(f);
+    }
+    LOGI("MOSS ready (%s), %s, skip-layer guidance %s", dir.c_str(), euler_ ? "Euler steps" : "ER-SDE steps",
+         slg_ ? "on" : "off");
     ready_ = true;
     return true;
 }
 
-bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_t seed, MossResult* r,
+bool Moss::generate(const float* cond, int nc, const float* unc, int nu, float guidance, uint64_t seed, MossResult* r,
                     std::string* err, const std::function<void(int, int)>& progress) {
     std::vector<double> sig;
     if (FILE* f = fopen((dir_ + "/sigmas.txt").c_str(), "r")) {
@@ -154,7 +163,8 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
     if (sig.empty()) { *err = "no noise levels in sigmas.txt"; return false; }
     sig = samp::levels(sampling, sig);
     const int STEPS = (int)sig.size() - 1;
-    const int NP = euler_ ? 1 : 2;   // passes per step: the prompt, and the empty prompt for guidance
+    const int NP = guidance > 1.0f ? 2 : 1;   // passes per step: the prompt, and with guidance the negative prompt
+    LOGI("MOSS: guidance %.2f, %d pass%s per step", guidance, NP, NP == 2 ? "es" : "");
     if (nc < 1 || nc > T || (NP == 2 && (nu < 1 || nu > T))) { *err = "prompt too long (more than 256 words with the template)"; return false; }
     if (progress) progress(0, STEPS);
     const int hh = S / 16, ww = S / 16, N = hh * ww;
@@ -243,7 +253,7 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
             for (size_t k = 0; k < at.size(); k++) l[k] = (_Float16)at[k];
             memcpy(x0.p, xt0[p].data(), xt0[p].size() * 2);
         }
-        const bool slg = NP == 2 && sd >= SLG_END;
+        const bool slg = NP == 2 && slg_ && sd >= slgEnd_;
         // blocks: load ahead on helper threads, run both passes as each one is ready
         std::vector<std::unique_ptr<QnnCtx>> ctxs(NB);
         std::vector<std::future<bool>> loads(NB);
@@ -264,7 +274,7 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
             if (next < NB) start(next++);
             for (int p = 0; p < NP && ok; p++) {
                 std::string pf = pass[p];
-                if (p == 1 && slg && k == SLG_BLOCK) {   // skip-layer guidance: the empty-prompt pass leaves this block out
+                if (p == 1 && slg && k == slgBlock_) {   // skip-layer guidance: the empty-prompt pass leaves this block out
                     for (const char* s : {"xi", "xt"}) {
                         Shm& a = bufs_[pf + s + std::to_string(k % 2)];
                         Shm& b = buf(pf + s + std::to_string((k + 1) % 2), a.bytes, err);
@@ -288,7 +298,7 @@ bool Moss::generate(const float* cond, int nc, const float* unc, int nu, uint64_
             auto* vu = (const _Float16*)bufs_["u_vel"].p;
             for (size_t k = 0; k < out.size(); k++) {
                 float u = (float)vu[k];
-                out[k] = u + (float)CFG * ((float)vc[k] - u);
+                out[k] = u + guidance * ((float)vc[k] - u);
             }
         }
         LOGI("model run %d done (sigma %.4f)", call + 1, sd);

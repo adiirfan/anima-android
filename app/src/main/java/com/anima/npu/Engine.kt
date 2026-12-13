@@ -115,8 +115,9 @@ object Engine {
     /** Checks the MOSS files; returns an error message or null. */
     external fun mossInit(modelDir: String, libDir: String): String?
 
-    /** 768*768 ARGB pixels, or null (then see [lastError]). [cond] / [unc]: rows of 4096 from [MossReader.read]. */
-    external fun mossGenerate(cond: FloatArray, unc: FloatArray, seed: Long, progress: Progress): IntArray?
+    /** 768*768 ARGB pixels, or null (then see [lastError]). [cond] / [unc]: rows of 4096 from [MossReader.read];
+     *  [guidance] > 1 draws two passes per step (the prompt and [unc]), otherwise [unc] is not used. */
+    external fun mossGenerate(cond: FloatArray, unc: FloatArray, seed: Long, guidance: Float, progress: Progress): IntArray?
 
     /** [prompt ms, drawing ms, decode ms, block-load wait ms] of the last MOSS picture. */
     external fun mossTimes(): DoubleArray

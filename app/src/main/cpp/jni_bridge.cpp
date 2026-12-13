@@ -462,10 +462,11 @@ JNIEXPORT jstring JNICALL Java_com_anima_npu_Engine_mossInit(JNIEnv* env, jobjec
     return nullptr;
 }
 
-// 768x768 ARGB pixels, or null (see lastError). cond / unc: rows of 4096 numbers (the prompt and the empty prompt
-// as read by the reader). progress.onStep(i, 25) as drawing step i starts (0 while preparing).
+// 768x768 ARGB pixels, or null (see lastError). cond / unc: rows of 4096 numbers (the prompt and the negative or
+// empty prompt as read by the reader; unc may be empty when guidance <= 1). progress.onStep(i, 25) as drawing step i starts (0 while preparing).
 JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_mossGenerate(JNIEnv* env, jobject, jfloatArray cond,
-                                                                    jfloatArray unc, jlong seed, jobject progress) {
+                                                                    jfloatArray unc, jlong seed, jfloat guidance,
+                                                                    jobject progress) {
     std::lock_guard<std::mutex> l(g_mu);
     if (!g_moss) { g_error = "MOSS is not started"; return nullptr; }
     g_pipe.release();      // one model on the neural unit at a time
@@ -484,7 +485,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_mossGenerate(JNIEnv* env, 
     g_mossLast = MossResult();
     std::string err;
     g_moss->sampling = takeSampling();
-    bool ok = g_moss->generate(c.data(), (int)(c.size() / 4096), u.data(), (int)(u.size() / 4096), (uint64_t)seed,
+    bool ok = g_moss->generate(c.data(), (int)(c.size() / 4096), u.data(), (int)(u.size() / 4096), (float)guidance, (uint64_t)seed,
                                &g_mossLast, &err, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     dropModelLoras(env);   // one drawing only
     g_error = ok ? "" : err;

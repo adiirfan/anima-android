@@ -45,7 +45,8 @@ object Drawer {
             "krea" -> if (GpuEngine.useForKrea(ctx)) null else Engines.ensureKrea()
             "qwen" -> if (GpuEngine.useForQwen(ctx)) null else Engines.ensureQwen(j.qwenDrawing)
             "fibo" -> if (GpuEngine.useForFibo(ctx)) null else Engines.ensureFibo()
-            "moss" -> if (GpuEngine.useForMoss(ctx)) null else Engines.ensureMoss()
+            "moss" -> if (GpuEngine.useForMoss(ctx)) null else Engines.ensureMoss(ModelStore.MOSS)
+            "moss-base" -> Engines.ensureMoss(ModelStore.MOSS_BASE)
             "wan" -> if (GpuEngine.useForWan(ctx)) null else Engines.ensureWan()
             "upscale" -> null
             else -> if (GpuEngine.useForAnima(ctx)) null else Engines.ensureAnima()
@@ -89,15 +90,18 @@ object Drawer {
             return@withContext Result(Bitmap.createBitmap(frames[0], w, h, Bitmap.Config.ARGB_8888), entry, ms)
         }
         val px = when (j.model) {
-            "moss" -> {
-                val gpu = GpuEngine.useForMoss(ctx)
-                // each build carries its own copy of the reader
-                val (cond, unc) = MossReader.read(ctx, if (gpu) GpuEngine.weightsDir(ctx) else ModelStore.MOSS.modelDir(ctx),
-                    j.prompt, aiChip = Chip.supported)
+            "moss", "moss-base" -> {
+                // MOSS Base is AI-chip only; MOSS-Image may run on the graphics chip, which has no guidance yet
+                val gpu = j.model == "moss" && GpuEngine.useForMoss(ctx)
+                val store = if (j.model == "moss") ModelStore.MOSS else ModelStore.MOSS_BASE
+                val g = if (gpu) 1f else resolvedGuidance(j.model, j.guidance)
+                // the graphics-chip build carries its own copy of the reader; MOSS Base may borrow MOSS-Image's
+                val (cond, unc) = MossReader.read(ctx, if (gpu) ModelStore.MOSS.gpu!! else store, j.prompt,
+                    MossReader.secondPrompt(g, j.negative), aiChip = Chip.supported)
                 if (gpu) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras)
-                } else { ai(); npuModelLoras(ctx, "moss", loras); Engine.mossGenerate(cond, unc, j.seed, p) }
+                } else { ai(); npuModelLoras(ctx, j.model, loras); Engine.mossGenerate(cond, unc, j.seed, g, p) }
             }
             "fibo" -> {
                 val e = src?.let { guidePixels(it, w, h) } ?: error("Fibo only edits pictures: choose a picture to edit")

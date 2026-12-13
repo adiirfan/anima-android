@@ -267,7 +267,8 @@ class MainActivity : ComponentActivity() {
 
     // test builds only, when files/test-shortcut exists (made over the cable with run-as): `--es draw <model>
     // --es prompt "<text>" [--el seed N] [--ei steps N] [--ei tier N] [--es source <file in the queue folder>]
-    // [--es sampler <name>] [--es scheduler <name>] [--es loras "<file>:<strength>,..."]` adds one
+    // [--es sampler <name>] [--es scheduler <name>] [--es loras "<file>:<strength>,..."]
+    // [--ef guidance N] [--es negative "<text>"]` adds one
     // picture to the queue, to check every model from the computer
     private fun testDraw(intent: android.content.Intent) {
         if (!BuildConfig.DEBUG || !File(filesDir, "test-shortcut").exists()) return
@@ -278,7 +279,8 @@ class MainActivity : ComponentActivity() {
             1f, 0.5f, intent.getStringExtra("source"), "create",
             sampler = intent.getStringExtra("sampler") ?: "", scheduler = intent.getStringExtra("scheduler") ?: "",
             loras = (intent.getStringExtra("loras") ?: "").split(",").filter { it.isNotBlank() }.map {
-                LoraUse(it.substringBefore(":"), it.substringAfter(":", "1").toFloat()) }))
+                LoraUse(it.substringBefore(":"), it.substringAfter(":", "1").toFloat()) },
+            guidance = intent.getFloatExtra("guidance", 0f), negative = intent.getStringExtra("negative") ?: ""))
         QueueService.kick(this)
     }
 

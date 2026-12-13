@@ -28,17 +28,18 @@ public:
     samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: the model's own)
     ~Moss();
     bool init(const std::string& dir, const std::string& libDir, std::string* err);
-    // cond: nc rows of 4096 (the prompt), unc: nu rows (the empty prompt), both at most 256 rows; in the 8-step
-    // build (sampler.txt "euler") unc is not used and may be empty.
+    // cond: nc rows of 4096 (the prompt), unc: nu rows (the negative prompt, or the empty prompt), both at most 256
+    // rows. guidance > 1 draws two passes per step (the prompt and unc) mixed at that strength; at 1 or below only
+    // the prompt pass runs and unc is not used (may be empty).
     // progress(i, n): step i of n is starting (0 while preparing).
-    bool generate(const float* cond, int nc, const float* unc, int nu, uint64_t seed, MossResult* r, std::string* err,
+    bool generate(const float* cond, int nc, const float* unc, int nu, float guidance, uint64_t seed, MossResult* r, std::string* err,
                   const std::function<void(int, int)>& progress = nullptr);
     void release();   // frees the shared buffers
 
 private:
     static constexpr int T = 256, D = 3072, HD = 128, C = 128, TXT = 4096, NB = 42, S = 768;
     static constexpr int SLG_BLOCK = 22;
-    static constexpr double SLG_END = 0.833333, CFG = 2.5;
+    static constexpr double SLG_END = 0.833333;
     Shm& buf(const std::string& key, size_t bytes, std::string* err);
     bool bindAll(QnnCtx& c, std::string* err, const std::string& prefix);
     bool runFile(const std::string& name, std::string* err, const std::string& prefix);
@@ -47,5 +48,10 @@ private:
     std::map<std::string, Shm> bufs_;
     std::map<std::string, uint64_t> loraFilled_;   // LoRA slot buffers: the hand-over each was filled from
     bool ready_ = false;
+    // skip-layer guidance: the negative pass leaves block slgBlock_ out while the noise level is >= slgEnd_.
+    // From guide.txt ("slg <block> <sigma end>"); without it, on for the old 25-step build, off for the 8-step one.
+    bool slg_ = false;
+    int slgBlock_ = SLG_BLOCK;
+    double slgEnd_ = SLG_END;
     bool euler_ = false;   // sampler.txt says "euler": the 8-step add-on build, plain flow steps, prompt pass only
 };

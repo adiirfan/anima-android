@@ -21,18 +21,33 @@ object MossReader {
 
     private fun text(prompt: String) = "<|im_start|>user\n${prompt.trim()}<|im_end|>\n<|im_start|>assistant\n<think>\n"
 
-    /** (prompt rows, empty-prompt rows), each rows x 4096. [say] gets progress lines for the screen. */
-    fun read(ctx: Context, dir: File, prompt: String, say: (String) -> Unit = {}, aiChip: Boolean = true): Pair<FloatArray, FloatArray> {
-        val model = File(dir, FILE)
+    /**
+     * The negative prompt to read, or null when the picture is drawn without a second pass ([guidance] 1 or below:
+     * a negative prompt typed then would do nothing, so it is not read). "" means the empty prompt.
+     */
+    fun secondPrompt(guidance: Float, negative: String): String? = if (guidance <= 1f) null else negative.trim()
+
+    /**
+     * (prompt rows, negative-prompt rows), each rows x 4096; the second is empty when [second] is null. The reader
+     * file is [store]'s own or the one it borrows from MOSS-Image (SharedFiles). The empty prompt's rows are kept in
+     * empty_rows.f32, the last negative prompt's in negative_rows.f32 (with its text), so a repeated negative costs
+     * nothing. [say] gets progress lines for the screen.
+     */
+    fun read(ctx: Context, store: ModelStore, prompt: String, second: String?, say: (String) -> Unit = {},
+             aiChip: Boolean = true): Pair<FloatArray, FloatArray> {
+        val model = store.file(ctx, FILE)
         if (!model.isFile) error("MOSS reader missing: ${model.path}")
         LocalLing.stop()   // the chat model's memory first: this reader is 4.8 GB
-        val cache = File(dir, "empty_rows.f32")
-        var empty = runCatching { load(cache) }.getOrNull()
+        val dir = store.modelDir(ctx)
         val cond = embed(ctx, model, text(prompt), say, aiChip)
-        // the 8-step build (sampler.txt "euler") draws without the empty prompt
-        if (File(dir, "sampler.txt").takeIf { it.isFile }?.readText()?.trim() == "euler") return cond to FloatArray(0)
-        if (empty == null) { empty = embed(ctx, model, text(""), say, aiChip); save(cache, empty) }
-        return cond to empty
+        if (second == null) return cond to FloatArray(0)
+        val (cache, label) = if (second.isEmpty()) File(dir, "empty_rows.f32") to null
+            else File(dir, "negative_rows.f32") to File(dir, "negative_text.txt")
+        val cached = if (label == null || runCatching { label.readText() }.getOrNull() == second) runCatching { load(cache) }.getOrNull() else null
+        if (cached != null) return cond to cached
+        val rows = embed(ctx, model, text(second), say, aiChip)
+        save(cache, rows); label?.writeText(second)
+        return cond to rows
     }
 
     /** The reader's rows for [s] (split into words by the program, special words included: same ids as ComfyUI). */
