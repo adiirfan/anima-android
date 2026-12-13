@@ -153,6 +153,12 @@ class CreateState {
     val lorasFor = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.runtime.snapshots.SnapshotStateList<LoraUse>>()
     fun loras(m: String = model) = lorasFor.getOrPut(m) { androidx.compose.runtime.mutableStateListOf() }
     /** The set a job for [m] carries: none for a model that takes no LoRAs. */
+    // the MOSS models' guidance and negative prompt, per model (absent = the model's usual guidance, no negative)
+    val guidances = androidx.compose.runtime.mutableStateMapOf<String, Float>()
+    val negatives = androidx.compose.runtime.mutableStateMapOf<String, String>()
+    /** What a job for [m] carries: 0 / "" for a model without guidance (guidanceSpec), so nothing stale is sent. */
+    fun jobGuidance(m: String = model) = if (guidanceSpec(m, onGpu = false) == null) 0f else guidances[m] ?: 0f
+    fun jobNegative(m: String = model) = if (guidanceSpec(m, onGpu = false) == null) "" else negatives[m] ?: ""
     fun jobLoras(m: String = model): List<LoraUse> = if (LoraModels.byId(m) == null) emptyList() else lorasFor[m]?.toList() ?: emptyList()
     /** The step count a job from here carries: Anima's own setting, else the chosen count or 0 for the usual one. */
     fun jobSteps(m: String = model) = if (m == "anima") steps else otherSteps[m] ?: 0
@@ -386,6 +392,10 @@ class MainActivity : ComponentActivity() {
                         it.qwenDrawing = prefs.getString("qwenDrawing", "qwen").takeIf { d -> d == "noctq" } ?: "qwen"
                         // each model's last prompt, as the user left it (GitHub issue 1: it went back to the example)
                         it.restorePrompts { m -> prefs.getString("prompt_$m", null) }
+                        for (m in listOf("moss", "moss-base")) {
+                            prefs.getFloat("guidance_$m", 0f).takeIf { g -> g > 0f }?.let { g -> it.guidances[m] = g }
+                            prefs.getString("negative_$m", null)?.let { n -> it.negatives[m] = n }
+                        }
                     }
                 }
                 // save the prompt as it is typed (a moment after the last key), so leaving the app keeps it
@@ -393,6 +403,15 @@ class MainActivity : ComponentActivity() {
                     snapshotFlow { create.model to create.prompt }.debounce(600).collect { (m, p) ->
                         prefs.edit().putString("prompt_$m", p).apply()
                     }
+                }
+                LaunchedEffect(Unit) {
+                    snapshotFlow { Triple(create.model, create.guidances[create.model], create.negatives[create.model]) }.debounce(600)
+                        .collect { (m, g, n) ->
+                            val e = prefs.edit()
+                            if (g == null) e.remove("guidance_$m") else e.putFloat("guidance_$m", g)
+                            if (n == null) e.remove("negative_$m") else e.putString("negative_$m", n)
+                            e.apply()
+                        }
                 }
                 var tab by remember { mutableIntStateOf(0) }
                 var open by remember { mutableStateOf<Gallery.Entry?>(null) }
@@ -719,6 +738,25 @@ fun Create(
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = if (p.holo) 16.sp else 17.sp, lineHeight = if (p.holo) 23.sp else 26.sp,
                         color = p.text, fontFamily = if (p.holo) FontFamily.SansSerif else PaperFont),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(p.accent))
+                val gSpec = remember(s.model, installed) { guidanceSpec(s.model, GpuEngine.usesGpu(ctx, s.model)) }
+                if (gSpec != null) {
+                    Text("Negative prompt", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    BasicTextField(s.negatives[s.model] ?: "", { s.negatives[s.model] = it },
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).holoUnderline().testTag("negative"), enabled = !s.busy,
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = if (p.holo) 16.sp else 17.sp, lineHeight = if (p.holo) 23.sp else 26.sp,
+                            color = p.text, fontFamily = if (p.holo) FontFamily.SansSerif else PaperFont),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(p.accent),
+                        // Paper's text boxes have no outline: without this an empty box is invisible
+                        decorationBox = { inner ->
+                            Box {
+                                if ((s.negatives[s.model] ?: "").isEmpty()) Text("What to avoid, e.g. blurry, extra text",
+                                    color = p.muted, fontSize = if (p.holo) 16.sp else 17.sp,
+                                    fontFamily = if (p.holo) FontFamily.SansSerif else PaperFont)
+                                inner()
+                            }
+                        })
+                    if ((s.guidances[s.model] ?: gSpec.usual) <= 1f) Note("Works when guidance is above 1 (Steps, seed and memory).")
+                }
                 if (qwenSmall) Note("Editing pictures needs the Standard Qwen download (Model: Change).")
                 if (qwenGpu) Note("Qwen on the graphics chip draws from text only: editing pictures needs the AI-chip version.")
                 if (fiboNeedsPicture) Note(if (wan) "Choose the picture to bring to life below." else "Fibo only edits: choose a picture to edit below.")
@@ -814,7 +852,9 @@ fun Create(
         val usual = remember(s.model, s.qwenDrawing, installed) { DrawSettings.usual(ctx, s.model, s.qwenDrawing) }
         val fixedSteps = remember(s.model, installed) { DrawSettings.fixedSteps(ctx, s.model) }
         val stepsNow = if (anima) s.steps else s.otherSteps[s.model] ?: usual.steps
-        val changed = stepsNow != usual.steps || s.sampler.isNotEmpty() || s.scheduler.isNotEmpty()
+        val gSpecNow = remember(s.model, installed) { guidanceSpec(s.model, GpuEngine.usesGpu(ctx, s.model)) }
+        val changed = stepsNow != usual.steps || s.sampler.isNotEmpty() || s.scheduler.isNotEmpty() ||
+            (gSpecNow != null && s.guidances.containsKey(s.model))
         PaperCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp)) {
             if (!big) Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Shape", fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -860,6 +900,18 @@ fun Create(
                 Note(if (fixedSteps) "This Krea download only has its own 8 steps. Update Krea on the models page to change steps or the schedule."
                     else if (anima) "Fewer is faster; 8 is the full quality."
                     else "${ModelStore.byId(s.model).title} is made for ${usual.steps} steps. Other counts change the time and can look worse.")
+                gSpecNow?.let { gs ->
+                    val gNow = s.guidances[s.model] ?: gs.usual
+                    Text("Guidance: %.1f".format(gNow), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    PaperSlider(gNow, { v ->
+                        val r = (Math.round(v * 10) / 10f).coerceIn(gs.min, gs.max)
+                        if (r == gs.usual) s.guidances.remove(s.model) else s.guidances[s.model] = r
+                    }, valueRange = gs.min..gs.max, steps = Math.round((gs.max - gs.min) * 10) - 1, enabled = !s.busy,
+                        modifier = Modifier.testTag("guidance"))
+                    Note(if (gNow <= 1f) "1 is off: one pass per step, and the negative prompt is not used."
+                        else "Follows the prompt and avoids the negative prompt more strongly. Each step runs twice, so it takes about twice as long." +
+                            if (s.model == "moss" && gNow > 1.5f) " This fast version can look harsh above 1.5." else "")
+                }
                 @Composable fun Menu(title: String, current: String, options: List<String>, tag: String, enabled: Boolean, pick: (String) -> Unit) {
                     var open by remember { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -883,7 +935,8 @@ fun Create(
                 // the note takes what the button leaves (unweighted, it took the whole row and hid the button)
                 if (changed) Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { Note("Not the model's usual settings: pictures can come out worse.") }
-                    TextButton(onClick = { if (anima) s.steps = usual.steps else s.otherSteps.remove(s.model); s.sampler = ""; s.scheduler = "" },
+                    TextButton(onClick = { if (anima) s.steps = usual.steps else s.otherSteps.remove(s.model); s.sampler = ""; s.scheduler = ""
+                        s.guidances.remove(s.model) },
                         enabled = !s.busy) { Text("Usual") }
                 }
                 if (!big) {

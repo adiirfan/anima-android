@@ -70,6 +70,9 @@ class ReleaseCheck {
             prefsBefore = prefs().all.toMap()
             lookBefore = Look.mode
             styleBefore = Look.style
+            // the checks read Paper's controls (a chosen model shows "name  ▾"; Holo's spinner has no mark); the phone's
+            // own style comes back in cleanUp, and g2_holoStyleSwitches covers Holo
+            Look.setStyle(ctx, AppStyle.PAPER)
             galleryBefore = Gallery.list(ctx).map { it.uri.toString() }.toSet()
             chatsBefore = chats().list().map { it.id }.toSet()
             Queue.init(ctx)
@@ -447,6 +450,45 @@ class ReleaseCheck {
             assertEquals("${c.name}: sampler in the gallery", "euler_ancestral", e.sampler)
             scrollTo(By.text("Usual"), "the Usual button").click()
             scrollTo(By.textContains("(usual)"), "the usual sampler back")   // its row can move off the top once the note row goes
+        }
+    }
+
+    /** Opens "Steps, seed and memory" when it is closed. */
+    private fun openStepsPanel() {
+        scrollTo(By.text("Steps, seed and memory"), "the steps row")
+        if (device.hasObject(By.desc("Show steps settings"))) need(By.text("Steps, seed and memory"), "the steps row").click()
+    }
+
+    // The MOSS models show a negative prompt box and a guidance slider, and the job carries both; a model without
+    // guidance (Anima) shows neither. MOSS on the graphics chip has no guidance yet and is skipped.
+    @Test fun ce_mossGuidanceAndNegative() {
+        go("Create")
+        if (installed("anima")) {
+            pickModel("Anima")
+            openStepsPanel()
+            scrollTo(By.res("steps-slider"), "the steps slider")
+            assertTrue("Anima shows no negative prompt", !device.hasObject(By.res("negative")))
+            assertTrue("Anima shows no guidance slider", !device.hasObject(By.res("guidance")))
+        }
+        for (id in listOf("moss", "moss-base")) {
+            if (!installed(id) || GpuEngine.usesGpu(ctx, id)) continue
+            val c = menu.first { it.id == id }
+            log("${c.name}: guidance and a negative prompt")
+            pickModel(c.name)
+            setPrompt("A hand-painted shop sign reading OPEN above a small bakery door, safe.")
+            scrollTo(By.res("negative"), "the negative prompt box").text = "blurry, extra text"
+            openStepsPanel()
+            val slider = scrollTo(By.res("guidance"), "the guidance slider")
+            val b = slider.visibleBounds
+            device.click(b.left + b.width() / 2, b.centerY())
+            Thread.sleep(400)
+            val g = Regex("Guidance: ([0-9.]+)").find(need(By.textStartsWith("Guidance: "), "the guidance value").text)!!.groupValues[1].toFloat()
+            assertTrue("${c.name}: guidance above 1 after the tap ($g)", g > 1f)
+            val job = draw(id, minutes = if (id == "moss") 10 else 40)
+            assertEquals("${c.name}: the job's guidance", g, job.guidance, 0.05f)
+            assertEquals("${c.name}: the job's negative prompt", "blurry, extra text", job.negative)
+            scrollTo(By.text("Usual"), "the Usual button").click()
+            need(By.textStartsWith("Guidance: ${"%.1f".format(guidanceSpec(id, false)!!.usual)}"), "the usual guidance back")
         }
     }
 

@@ -72,6 +72,18 @@ class CreateModelsTest {
         assertEquals(1f, resolvedGuidance("anima", 0f))
     }
 
+    // each MOSS model keeps its own guidance and negative prompt, and other models send none
+    @Test fun guidanceAndNegativeKeptPerModel() {
+        val s = CreateState()
+        s.model = "moss"; s.guidances["moss"] = 1.5f; s.negatives["moss"] = "blurry"
+        s.model = "moss-base"
+        assertEquals(0f, s.jobGuidance()); assertEquals("", s.jobNegative())
+        s.model = "moss"
+        assertEquals(1.5f, s.jobGuidance()); assertEquals("blurry", s.jobNegative())
+        s.model = "anima"; s.guidances["anima"] = 4f; s.negatives["anima"] = "x"
+        assertEquals("a model without guidance sends none", 0f, s.jobGuidance()); assertEquals("", s.jobNegative())
+    }
+
     // a picture chosen for Klein stayed attached, hidden, after switching to Krea: the job then failed
     @Test fun onlyModelsThatEditGetThePicture() {
         for (m in listOf("klein", "fibo", "wan")) assertTrue(m, takesPicture(m, qwenEdits = false))

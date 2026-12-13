@@ -63,7 +63,7 @@ fun enqueueFromCreate(ctx: Context, s: CreateState): Job {
     }
     val j = Job(id, System.currentTimeMillis(), s.model, s.qwenDrawing, s.prompt, s.seed, s.jobSteps(), s.tier, s.shape,
         s.guideStrength, s.guideEnd, src, "create", sampler = s.sampler, scheduler = s.scheduler,
-        loras = s.jobLoras())
+        loras = s.jobLoras(), guidance = s.jobGuidance(), negative = s.jobNegative())
     Queue.store.add(j)
     QueueService.kick(ctx)
     return j
