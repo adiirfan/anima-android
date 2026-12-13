@@ -133,7 +133,7 @@ object Sampling {
                 Model(name, defaultSteps, defaultSampler, Curve.Shift(3.1)) { n -> nodes(lightning, n) }
             }
             "fibo" -> Model(name, defaultSteps, defaultSampler, Curve.Mu(1.15)) { n -> nodes(Curve.Mu(1.15), n) }
-            "moss" -> Model(name, defaultSteps, defaultSampler, Curve.Shift(5.0)) { n -> schedule(Curve.Shift(5.0), "simple", n) }
+            "moss", "moss-base" -> Model(name, defaultSteps, defaultSampler, Curve.Shift(5.0)) { n -> schedule(Curve.Shift(5.0), "simple", n) }
             "wan" -> Model(name, defaultSteps, defaultSampler, Curve.Shift(5.0)) { n -> nodes(Curve.Shift(5.0), n) }
             else -> Model(name, defaultSteps, defaultSampler, Curve.Shift(3.0), null)   // Anima
         }

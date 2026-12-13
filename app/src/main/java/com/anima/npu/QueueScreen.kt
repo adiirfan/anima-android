@@ -81,6 +81,7 @@ internal fun modelName(j: Job) = when (j.model) {
     "qwen" -> if (j.qwenDrawing == "noctq") "Noct Q" else "Qwen-Image"
     "fibo" -> "Fibo edit"
     "moss" -> "MOSS"
+    "moss-base" -> "MOSS Base"
     "wan" -> "Wan clip"
     "upscale" -> "Upscale"
     "klein" -> "Klein"

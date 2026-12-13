@@ -16,6 +16,7 @@ fun createChoices(noctq: Boolean): List<ModelChoice> = listOfNotNull(
     ModelChoice("qwen", "noctq", "Noct Q").takeIf { noctq },
     ModelChoice("fibo", null, "Fibo 2.0 (edits)"),
     ModelChoice("moss", null, "MOSS-Image"),
+    ModelChoice("moss-base", null, "MOSS Base"),
     ModelChoice("wan", null, "Wan 2.2 (moving picture)"),
 )
 
@@ -23,9 +24,27 @@ fun createChoices(noctq: Boolean): List<ModelChoice> = listOfNotNull(
 val NEEDS_PICTURE = setOf("fibo", "wan")
 
 /** Models that draw from words only: no picture-to-edit row. */
-val TEXT_ONLY = setOf("anima", "krea", "moss")
+val TEXT_ONLY = setOf("anima", "krea", "moss", "moss-base")
 
 /** Whether [model] uses the picture chosen to edit (Anima's guide picture is separate). [qwenEdits]: the installed Qwen
  *  can edit (not the small download, not the graphics-chip version). */
 fun takesPicture(model: String, qwenEdits: Boolean) =
     model in NEEDS_PICTURE || model == "klein" || (model == "qwen" && qwenEdits)
+
+/** A guidance slider's range and the model's usual value. */
+data class GuidanceSpec(val min: Float, val max: Float, val usual: Float)
+
+/**
+ * The guidance slider (and the negative prompt with it) for [model], or null when it has none. Only the MOSS models
+ * draw with guidance: every other model is a fast version trained without it, where the setting would do nothing or
+ * spoil the picture. [onGpu]: the model draws on the graphics chip, whose engine has no guidance yet.
+ */
+fun guidanceSpec(model: String, onGpu: Boolean): GuidanceSpec? = if (onGpu) null else when (model) {
+    "moss" -> GuidanceSpec(1f, 2f, 1f)        // the 8-step add-on: off (1.0) unless raised a little
+    "moss-base" -> GuidanceSpec(1f, 7f, 3f)   // its makers' usual 3
+    else -> null
+}
+
+/** The guidance [model] draws with: the job's own ([jobValue] > 0), else the model's usual, else 1 (none). */
+fun resolvedGuidance(model: String, jobValue: Float): Float =
+    if (jobValue > 0f) jobValue else guidanceSpec(model, onGpu = false)?.usual ?: 1f

@@ -28,6 +28,11 @@ object DrawSettings {
             val euler = File(dir, "sampler.txt").takeIf { it.isFile }?.readText()?.trim() == "euler"
             Usual(levels(File(dir, "sigmas.txt")) ?: 8, if (euler) "euler" else "er_sde")
         }
+        "moss-base" -> {
+            val dir = ModelStore.MOSS_BASE.modelDir(ctx)
+            val sampler = File(dir, "sampler.txt").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } ?: "er_sde"
+            Usual(levels(File(dir, "sigmas.txt")) ?: 30, sampler)
+        }
         "wan" -> Usual(4, "lcm")
         else -> Usual(8, "euler")   // Anima: the Create page's default; its jobs always carry their own count
     }

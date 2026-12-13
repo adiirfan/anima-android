@@ -156,9 +156,11 @@ object LoraModels {
         l("layers.{i}.proj.ffn_up_gate", 42, 3072, 16384, Target("b{i}.mlp_in", 0, Perm.UpGate)),
         l("layers.{i}.proj.ffn_down", 42, 8192, 3072, Target("b{i}.down", 0)),
     ), "MOSS-Image", checked = true)
+    // MOSS Base: the same model shape as MOSS-Image (its LoRAs fit both)
+    val MOSS_BASE = ModelSpec("moss-base", MOSS.headDim, MOSS.layers, "MOSS Base", checked = true)
 
     /** In the app's model order (createChoices). Noct Q is Qwen with other drawing files: it shares Qwen's LoRAs. */
-    val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, WAN)
+    val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, WAN)
 
     fun byId(id: String): ModelSpec? = ALL.firstOrNull { it.id == id }
 }

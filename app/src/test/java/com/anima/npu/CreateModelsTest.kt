@@ -47,6 +47,31 @@ class CreateModelsTest {
         }
     }
 
+    @Test fun mossBaseIsDownloadableAndListed() {
+        assertTrue("moss-base" in downloadable)
+        assertTrue("moss-base" in menuIds)
+    }
+
+    @Test fun mossGuidanceSpecs() {
+        assertEquals(GuidanceSpec(1f, 2f, 1f), guidanceSpec("moss", onGpu = false))
+        assertEquals(GuidanceSpec(1f, 7f, 3f), guidanceSpec("moss-base", onGpu = false))
+    }
+
+    // the other models are fast versions trained without guidance: no control that does nothing
+    @Test fun guidanceOnlyForMoss() {
+        for (m in listOf("anima", "klein", "krea", "qwen", "fibo", "wan")) assertEquals(m, null, guidanceSpec(m, onGpu = false))
+    }
+
+    // the graphics-chip engine has no guidance yet
+    @Test fun guidanceHiddenOnGpu() = assertEquals(null, guidanceSpec("moss", onGpu = true))
+
+    @Test fun resolvedGuidanceUsesUsual() {
+        assertEquals(3f, resolvedGuidance("moss-base", 0f))
+        assertEquals(1f, resolvedGuidance("moss", 0f))
+        assertEquals(1.4f, resolvedGuidance("moss", 1.4f))
+        assertEquals(1f, resolvedGuidance("anima", 0f))
+    }
+
     // a picture chosen for Klein stayed attached, hidden, after switching to Krea: the job then failed
     @Test fun onlyModelsThatEditGetThePicture() {
         for (m in listOf("klein", "fibo", "wan")) assertTrue(m, takesPicture(m, qwenEdits = false))
