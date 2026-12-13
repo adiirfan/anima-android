@@ -287,9 +287,10 @@ class ModelStore(
 
     // [visible]: a notification while it downloads. The model lists checked on every launch are not shown: seven
     // of them flashing past each time the app opened looked like it was downloading something.
-    private fun enqueue(ctx: Context, url: String, name: String, title: String, visible: Boolean = true): Long {
+    private suspend fun enqueue(ctx: Context, url: String, name: String, title: String, visible: Boolean = true): Long {
         File(modelDir(ctx), name).delete()
-        val req = DownloadManager.Request(Uri.parse(url))
+        val target = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Mirror.resolve(ctx, url) }
+        val req = DownloadManager.Request(Uri.parse(target))
             .setTitle(title)
             .setNotificationVisibility(if (visible) DownloadManager.Request.VISIBILITY_VISIBLE else DownloadManager.Request.VISIBILITY_HIDDEN)
             .setDestinationInExternalFilesDir(ctx, null, "models/$sub$name")
@@ -393,7 +394,7 @@ class ModelStore(
         val ids = need.map { f ->
             val url = m.base + f.path
             val part = File(dir, f.name + ".part")
-            live.firstOrNull { (_, u, st) -> u == url && (st != DownloadManager.STATUS_SUCCESSFUL || part.length() == f.size) }?.first
+            live.firstOrNull { (_, u, st) -> (u == url || u == Mirror.rewrite(url, on = true)) && (st != DownloadManager.STATUS_SUCCESSFUL || part.length() == f.size) }?.first
                 ?: enqueue(ctx, url, f.name + ".part", "$title: ${f.name}")
         }
         try {

@@ -16,10 +16,12 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,8 +95,12 @@ fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
         // nothing ticked until the user picks; Anima is the one most people want, so it starts ticked
         val chosen = remember { mutableStateMapOf(ModelStore.byId(if (Chip.supported || Chip.animaOnly) "anima" else "moss").active(ctx).id to true) }
         var started by remember { mutableStateOf(Installer.tasks.isNotEmpty()) }
+        // turning the mirror on or off fetches the lists again, through the new address
+        var listsAsked by remember { mutableIntStateOf(0) }
+        val onMirror = { listsAsked++ }
 
-        LaunchedEffect(Unit) {
+        LaunchedEffect(listsAsked) {
+            listStatus = "Getting the model lists…"
             // all the lists at once (each is a few kilobytes); a cached one stands in when offline
             val failed = coroutineScope {
                 all.filter { it.available }.map { st ->
@@ -106,7 +112,7 @@ fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
                 }.awaitAll().count { it }
             }
             listStatus = if (failed > 0) "Could not get $failed of the model lists from Hugging Face. Check the connection, " +
-                "or try again later." else ""
+                "or try again later. In mainland China, turn on hf-mirror.com below." else ""
         }
 
         fun sizeOf(st: ModelStore) = manifests[st.id]?.let { m -> m.bytes(m.variants.first().id) }
@@ -155,6 +161,10 @@ fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
                 if (total > free) " Not enough space for all of it." else "", style = MaterialTheme.typography.bodySmall)
             Text("Use Wi-Fi. The downloads run side by side and carry on if you leave the app.",
                 style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Download through hf-mirror.com (mainland China)", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                Switch(Mirror.on(ctx), { Mirror.set(ctx, it); onMirror() }, colors = paperSwitchColors())
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     // only the small chat model chosen: chat uses it (the "Lowest" setting) instead of waiting for Ling
