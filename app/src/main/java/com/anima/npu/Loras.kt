@@ -120,6 +120,7 @@ object Loras {
     fun refusal(m: ModelSpec, onGpu: Boolean, npuSlots: Boolean = false): String? {
         if (!onGpu && !npuSlots) return if (m.id == "anima")
             "This Anima download has no room for LoRAs on the AI chip: update Anima on the models page, or switch it to the graphics chip"
+            else if (!m.gpuBuild) "This ${m.title} download has no room for LoRAs"
             else "LoRAs need ${m.title} on the graphics chip: switch it on the models page"
         if (!m.ready) return "LoRAs don't work with ${m.title} yet"
         return null

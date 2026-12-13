@@ -37,4 +37,10 @@ class LoraPerModelTest {
         for (m in listOf("klein", "krea", "qwen", "fibo", "moss", "wan")) assertNull(m, Loras.refusal(m, onGpu = true))
         assertEquals("ling can't use LoRAs", Loras.refusal("ling", onGpu = true))
     }
+
+    @Test fun aModelWithoutAGraphicsChipBuildIsNotSentThere() {
+        // MOSS Base has only AI-chip downloads: the 8 Elite one has no LoRA slots, and there is no graphics chip to switch to
+        assertEquals("This MOSS Base download has no room for LoRAs", Loras.refusal("moss-base", onGpu = false))
+        assertNull(Loras.refusal("moss-base", onGpu = false, npuSlots = true))
+    }
 }

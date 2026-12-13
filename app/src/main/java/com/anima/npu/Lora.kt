@@ -462,7 +462,8 @@ object Lora {
         for ((f, _) in used) for (l in f.layers) { val k = l.spec.path to l.block; sum[k] = (sum[k] ?: 0) + l.rank }
         sum.values.maxOrNull()?.let { if (it > rank) throw IllegalArgumentException(
             (if (used.size > 1) "These LoRAs together have" else "This LoRA has") +
-            " rank $it, and ${model.title} on the AI chip takes at most $rank. Use fewer LoRAs, or draw ${model.title} on the graphics chip.") }
+            " rank $it, and ${model.title} on the AI chip takes at most $rank. Use fewer LoRAs, or " +
+            if (model.gpuBuild) "draw ${model.title} on the graphics chip." else "ones of lower rank.") }
         val out = ArrayList<ByteBuffer>()
         val rafs = used.map { RandomAccessFile(it.first.file, "r") }
         try {

@@ -49,8 +49,10 @@ class LayerSpec(val path: String, val count: Int, val inputs: Int, val outputs: 
 /**
  * One drawing model's LoRA layers. [id]: the app's model id; [headDim]: for Perm.Heads; [title]: as the app names it;
  * [checked]: its engines' LoRA results were checked against the reference (the desktop check of the plan).
+ * [gpuBuild]: the model has a graphics-chip build to switch to (MOSS Base has only AI-chip downloads).
  */
-class ModelSpec(val id: String, val headDim: Int, val layers: List<LayerSpec>, val title: String = id, val checked: Boolean = false) {
+class ModelSpec(val id: String, val headDim: Int, val layers: List<LayerSpec>, val title: String = id, val checked: Boolean = false,
+                val gpuBuild: Boolean = true) {
     /** LoRAs can be drawn with on the graphics chip: every layer has its place in the engines, and it was checked. */
     val ready get() = checked && layers.isNotEmpty() && layers.all { it.targets.isNotEmpty() }
 }
@@ -157,7 +159,7 @@ object LoraModels {
         l("layers.{i}.proj.ffn_down", 42, 8192, 3072, Target("b{i}.down", 0)),
     ), "MOSS-Image", checked = true)
     // MOSS Base: the same model shape as MOSS-Image (its LoRAs fit both)
-    val MOSS_BASE = ModelSpec("moss-base", MOSS.headDim, MOSS.layers, "MOSS Base", checked = true)
+    val MOSS_BASE = ModelSpec("moss-base", MOSS.headDim, MOSS.layers, "MOSS Base", checked = true, gpuBuild = false)
 
     /** In the app's model order (createChoices). Noct Q is Qwen with other drawing files: it shares Qwen's LoRAs. */
     val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, WAN)

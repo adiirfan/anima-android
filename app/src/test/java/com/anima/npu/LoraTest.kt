@@ -281,6 +281,18 @@ class LoraTest {
         }
     }
 
+    @Test fun tooMuchRankOnAModelWithoutAGraphicsChipBuildDoesNotSuggestOne() {
+        val a = Lora.scan(res("tiny_kohya.safetensors"))
+        val dir = layoutDir("""{"version": 2, "rank": ${a.maxRank}, "pieces": {"part0.bin": [${animaEntries(0, 2)}]}}""")
+        val aiOnly = ModelSpec("anima", LoraModels.ANIMA.headDim, LoraModels.ANIMA.layers, "Anima", checked = true, gpuBuild = false)
+        try {
+            Lora.packNpuLayout(listOf(a to 1.0, a to 1.0), Lora.npuLayout(dir)!!, aiOnly)
+            fail("two LoRAs should not fit slots of one LoRA's rank")
+        } catch (e: IllegalArgumentException) {
+            assertTrue(e.message, e.message!!.endsWith("Use fewer LoRAs, or ones of lower rank.") && !e.message!!.contains("graphics chip"))
+        }
+    }
+
     @Test fun aFileWithoutANumberTakesItsNumberFromTheIds() {
         val f = Lora.scan(res("tiny_kohya.safetensors"))
         val q = LoraModels.ANIMA.layers[0].path
