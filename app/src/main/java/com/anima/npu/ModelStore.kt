@@ -185,6 +185,17 @@ class ModelStore(
             versionFile(ctx).writeText(m.version.toString())
     }
 
+    /** Every other AI-chip model's folder and record, for files models share (SharedFiles). */
+    private fun others(ctx: Context): Map<String, Pair<File, Map<String, String>>> =
+        ALL.filter { it.id != id && !it.onGpu }.associate { it.id to (it.modelDir(ctx) to it.installedShas(ctx)) }
+
+    private fun writeRecord(ctx: Context, record: Map<String, String>) =
+        installedFile(ctx).writeText(JSONObject(record).toString())
+
+    /** Where this model's file [name] is: its own folder, or the folder of the model it borrows the file from. */
+    fun file(ctx: Context, name: String): File =
+        SharedFiles.resolve(name, modelDir(ctx), installedShas(ctx), others(ctx)) ?: File(modelDir(ctx), name)
+
     private fun installedShas(ctx: Context): Map<String, String> =
         installedFile(ctx).takeIf { it.isFile }?.let { f ->
             runCatching { JSONObject(f.readText()).let { o -> o.keys().asSequence().associateWith { o.getString(it) } } }.getOrNull()
@@ -196,7 +207,13 @@ class ModelStore(
         if (m.variants.none { it.id == id }) return emptyList()
         val have = installedShas(ctx)
         val dir = modelDir(ctx)
-        return (m.shared + m.variant(id).files).filter { f -> File(dir, f.name).length() != f.size && have[f.name] == null || have[f.name] != null && have[f.name] != f.sha256 }
+        val others = others(ctx)
+        // a borrowed file counts as the lender's checksum (a new reader for MOSS-Image is an update for MOSS Base too)
+        return (m.shared + m.variant(id).files).filter { f ->
+            val entry = have[f.name]
+            if (entry == null) File(dir, f.name).length() != f.size
+            else SharedFiles.effectiveSha(entry, f.name, others) != f.sha256
+        }
     }
 
     fun cachedManifest(ctx: Context): Manifest? =
@@ -225,7 +242,10 @@ class ModelStore(
         val id = variantFile(ctx).takeIf { it.isFile }?.readText()?.trim() ?: return null
         val dir = modelDir(ctx)
         val record = installedShas(ctx)
-        if (record.isNotEmpty()) return if (record.keys.all { File(dir, it).isFile }) id else null
+        if (record.isNotEmpty()) {
+            val others = others(ctx)
+            return if (record.keys.all { SharedFiles.resolve(it, dir, record, others) != null }) id else null
+        }
         // Installed before the record existed: accept it if it matches the cached manifest, and write the record.
         val m = cachedManifest(ctx) ?: return null
         if (m.variants.none { it.id == id }) return null
@@ -241,7 +261,14 @@ class ModelStore(
      */
     fun delete(ctx: Context) {
         variantFile(ctx).delete()   // first: a half-deleted model must never look installed
+        handOverBorrowed(ctx, installedShas(ctx))
         modelDir(ctx).listFiles()?.filter { it.isFile && it.name != "manifest.json" }?.forEach { it.delete() }
+    }
+
+    /** Moves the files of [mine] that other models borrow into their folders, and records them as theirs. */
+    private fun handOverBorrowed(ctx: Context, mine: Map<String, String>) {
+        val updated = SharedFiles.handOver(id, modelDir(ctx), mine, others(ctx))
+        for ((otherId, record) in updated) ALL.first { it.id == otherId }.writeRecord(ctx, record)
     }
 
     /**
@@ -350,11 +377,15 @@ class ModelStore(
         val shas = installedShas(ctx)
         // A file is kept only if it has the right size and (when its checksum is on record) the right checksum.
         // Drawing pieces of different variants share names, so they are never kept when switching.
-        val need = wanted.filter { f ->
+        var need = wanted.filter { f ->
             val have = File(dir, f.name)
             val sameSha = shas[f.name]?.let { it == f.sha256 } ?: true
             !(have.length() == f.size && sameSha && (!switching || f in m.shared))
         }
+        // files another installed model already holds with the same checksum: borrowed, not downloaded again
+        val others = others(ctx)
+        val borrowed = need.mapNotNull { f -> SharedFiles.lender(f.name, f.sha256, others)?.let { f.name to it } }.toMap()
+        need = need.filter { it.name !in borrowed }
         val total = need.sumOf { it.size }
         // Android's download service keeps going when the app is closed or updated: a transfer of the same file that
         // is still alive (started before the app restarted, by this build or an older one) is picked up, not redone
@@ -381,11 +412,15 @@ class ModelStore(
         }
         variantFile(ctx).delete()  // half-switched state must not look installed
         for (f in need) File(dir, f.name + ".part").renameTo(File(dir, f.name))
-        installedFile(ctx).writeText(JSONObject(wanted.associate { it.name to it.sha256 }).toString())
+        val before = installedShas(ctx)
+        writeRecord(ctx, wanted.associate { it.name to (borrowed[it.name]?.let { l -> SharedFiles.borrowEntry(l) } ?: it.sha256) })
         versionFile(ctx).writeText(m.version.toString())
         variantFile(ctx).writeText(variant)
         // files the installed set no longer uses (the 16-bit word table once the 8-bit one is in, 311 MB)
         val keep = wanted.map { it.name }.toSet() + setOf("manifest.json", "installed.json", "variant.txt", "version.txt")
-        dir.listFiles()?.filter { it.isFile && it.name !in keep && !it.name.endsWith(".part") }?.forEach { it.delete() }
+        val leftovers = dir.listFiles()?.filter { it.isFile && it.name !in keep && !it.name.endsWith(".part") }.orEmpty()
+        // a leftover another model still borrows goes to that model instead of being deleted
+        handOverBorrowed(ctx, before.filterKeys { k -> leftovers.any { it.name == k } })
+        leftovers.filter { it.isFile }.forEach { it.delete() }
     }
 }
