@@ -23,6 +23,17 @@ object SharedFiles {
     fun lender(name: String, sha: String, others: Map<String, Pair<File, Map<String, String>>>): String? =
         others.entries.firstOrNull { (_, v) -> v.second[name] == sha && File(v.first, name).isFile }?.key
 
+    /**
+     * The files a download may borrow: only those every user looks up through [resolve] (ModelStore.file). Others
+     * with the same bytes (fdec.bin is Fibo's decoder too, lora_slots.json is the same for both MOSS builds) are read
+     * from the model's own folder by the engines, so they are always downloaded.
+     */
+    private val SHAREABLE = setOf(MossReader.FILE)
+
+    /** [lender] for a file a download may borrow, else null. */
+    fun borrowable(name: String, sha: String, others: Map<String, Pair<File, Map<String, String>>>): String? =
+        if (name in SHAREABLE) lender(name, sha, others) else null
+
     /** Where [name] is for a model with folder [ownDir] and record [own]: its own copy, or the lender's. */
     fun resolve(name: String, ownDir: File, own: Map<String, String>, others: Map<String, Pair<File, Map<String, String>>>): File? {
         val entry = own[name] ?: return File(ownDir, name).takeIf { it.isFile }

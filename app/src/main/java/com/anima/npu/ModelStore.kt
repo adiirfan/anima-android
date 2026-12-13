@@ -384,7 +384,7 @@ class ModelStore(
         }
         // files another installed model already holds with the same checksum: borrowed, not downloaded again
         val others = others(ctx)
-        val borrowed = need.mapNotNull { f -> SharedFiles.lender(f.name, f.sha256, others)?.let { f.name to it } }.toMap()
+        val borrowed = need.mapNotNull { f -> SharedFiles.borrowable(f.name, f.sha256, others)?.let { f.name to it } }.toMap()
         need = need.filter { it.name !in borrowed }
         val total = need.sumOf { it.size }
         // Android's download service keeps going when the app is closed or updated: a transfer of the same file that

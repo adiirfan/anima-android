@@ -25,6 +25,18 @@ class SharedFilesTest {
         assertNull("a file on record but gone cannot be lent", SharedFiles.lender("reader", "abc", others))
     }
 
+    @Test fun onlyTheReaderIsBorrowedAtDownload() {
+        // fdec.bin (Fibo's decoder too) and lora_slots.json match byte for byte, but the engines read them from the
+        // model's own folder: borrowing them left MOSS-Image unable to draw ("MOSS file missing: fdec.bin")
+        val fibo = dir("fibo").with("fdec.bin")
+        val moss = dir("moss").with(MossReader.FILE).with("lora_slots.json")
+        val others = mapOf("fibo" to (fibo to mapOf("fdec.bin" to "d")),
+            "moss" to (moss to mapOf(MossReader.FILE to "r", "lora_slots.json" to "s")))
+        assertNull(SharedFiles.borrowable("fdec.bin", "d", others))
+        assertNull(SharedFiles.borrowable("lora_slots.json", "s", others))
+        assertEquals("moss", SharedFiles.borrowable(MossReader.FILE, "r", others))
+    }
+
     @Test fun borrowedRecordsAreNotLentOnward() {
         // a model that itself borrows the reader does not hold it: only the real holder lends
         val base = dir("base")
