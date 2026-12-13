@@ -32,6 +32,18 @@ class JobJsonTest {
         assertEquals(emptyList<LoraUse>(), Job.fromJson(JSONObject(none.toString())).loras)
     }
 
+    @Test fun guidanceAndNegativeRoundTrip() {
+        val back = Job.fromJson(JSONObject(job("moss", 0).copy(guidance = 1.5f, negative = "blurry, text").toJson().toString()))
+        assertEquals(1.5f, back.guidance); assertEquals("blurry, text", back.negative)
+    }
+
+    @Test fun oldJobHasUsualGuidance() {
+        // jobs queued by the app before guidance existed: the model's usual guidance, no negative prompt
+        val old = job("moss", 0).toJson().apply { remove("guidance"); remove("negative") }
+        val back = Job.fromJson(JSONObject(old.toString()))
+        assertEquals(0f, back.guidance); assertEquals("", back.negative)
+    }
+
     @Test fun oldJobsDrawTheUsualSteps() {
         // before 2026-11-25 every job carried "steps" (8 from chat, the Create page's Anima count otherwise), which
         // only Anima used: the other models must not suddenly draw that many

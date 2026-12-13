@@ -36,6 +36,9 @@ data class Job(
     val sampler: String = "", val scheduler: String = "",
     // [loras]: Anima's LoRAs, in the order chosen (at most 4)
     val loras: List<LoraUse> = emptyList(),
+    // [guidance]: how strongly the picture follows the prompt over the negative prompt (MOSS models only); 0 = the
+    // model's usual. [negative]: what to steer away from, used only when guidance is above 1.
+    val guidance: Float = 0f, val negative: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("created", created).put("model", model)
         .put("qwenDrawing", qwenDrawing).put("prompt", prompt).put("seed", seed).put("steps", steps).put("tier", tier)
@@ -45,6 +48,7 @@ data class Job(
         .put("ms", ms).put("width", width).put("height", height).put("tries", tries)
         .put("drawSteps", steps).put("sampler", sampler).put("scheduler", scheduler)
         .put("loras", lorasToJson(loras))
+        .put("guidance", guidance.toDouble()).put("negative", negative)
 
     companion object {
         private fun JSONObject.str(k: String): String? = if (!has(k) || isNull(k)) null else getString(k)
@@ -59,6 +63,7 @@ data class Job(
             o.optLong("ms"), o.optInt("width"), o.optInt("height"), o.optInt("tries"),
             o.optString("sampler", ""), o.optString("scheduler", ""),
             lorasFromJson(o),
+            o.optDouble("guidance", 0.0).toFloat(), o.optString("negative", ""),
         )
     }
 }
