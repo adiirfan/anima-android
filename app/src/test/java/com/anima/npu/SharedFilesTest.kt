@@ -76,14 +76,10 @@ class SharedFilesTest {
         // MOSS-Image got a new reader on Hugging Face; MOSS Base's list still names the old one
         val moss = dir("moss").with("reader")
         val others = mapOf("moss" to (moss to mapOf("reader" to "def")))
-        val own = mapOf("reader" to "borrow:moss")
-        assertEquals(setOf("reader"), SharedFiles.stale(own, others, mapOf("reader" to "abc")))
-        assertEquals(emptySet<String>(), SharedFiles.stale(own, others, mapOf("reader" to "def")))
+        // ModelStore.outdated compares the borrowed entry's effective checksum with the list's
+        assertTrue(SharedFiles.effectiveSha("borrow:moss", "reader", others) != "abc")
+        assertEquals("def", SharedFiles.effectiveSha("borrow:moss", "reader", others))
     }
-
-    @Test fun ownFilesAreNeverStaleHere() =
-        // own files are judged by ModelStore.outdated as before; only borrowed ones are checked here
-        assertEquals(emptySet<String>(), SharedFiles.stale(mapOf("md0.bin" to "111"), emptyMap(), mapOf("md0.bin" to "999")))
 
     @Test fun effectiveShaOfBorrowedIsTheLenders() {
         val moss = dir("moss").with("reader")

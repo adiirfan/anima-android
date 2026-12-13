@@ -64,8 +64,4 @@ object SharedFiles {
         }
         return updated
     }
-
-    /** Borrowed files whose lender no longer holds the checksum [wanted] names: these need their own download. */
-    fun stale(own: Map<String, String>, others: Map<String, Pair<File, Map<String, String>>>, wanted: Map<String, String>): Set<String> =
-        own.filter { (name, entry) -> isBorrowed(entry) && name in wanted && effectiveSha(entry, name, others) != wanted[name] }.keys
 }
