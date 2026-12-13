@@ -132,14 +132,15 @@ class CreateState {
     var fiboPrompt by mutableStateOf("Make the sky stormy and dark")
     var mossPrompt by mutableStateOf("A lighthouse on a rocky cliff at sunset, waves crashing below, warm golden light.")
     var mossBasePrompt by mutableStateOf("A hand-painted shop sign reading \"FRESH BREAD\" above a bakery window, morning light.")
+    var ideogramPrompt by mutableStateOf("A vintage travel poster of a lighthouse on a cliff at sunset, the words \"VISIT CAPE LUMEN\" in bold letters at the top.")
     var wanPrompt by mutableStateOf("She smiles and turns her head slowly toward the camera, her hair moving in a light breeze.")
     var prompt: String
-        get() = when (model) { "klein" -> kleinPrompt; "krea" -> kreaPrompt; "qwen" -> qwenPrompt; "fibo" -> fiboPrompt; "moss" -> mossPrompt; "moss-base" -> mossBasePrompt; "wan" -> wanPrompt; else -> animaPrompt }
-        set(v) { when (model) { "klein" -> kleinPrompt = v; "krea" -> kreaPrompt = v; "qwen" -> qwenPrompt = v; "fibo" -> fiboPrompt = v; "moss" -> mossPrompt = v; "moss-base" -> mossBasePrompt = v; "wan" -> wanPrompt = v; else -> animaPrompt = v } }
+        get() = when (model) { "klein" -> kleinPrompt; "krea" -> kreaPrompt; "qwen" -> qwenPrompt; "fibo" -> fiboPrompt; "moss" -> mossPrompt; "moss-base" -> mossBasePrompt; "ideogram" -> ideogramPrompt; "wan" -> wanPrompt; else -> animaPrompt }
+        set(v) { when (model) { "klein" -> kleinPrompt = v; "krea" -> kreaPrompt = v; "qwen" -> qwenPrompt = v; "fibo" -> fiboPrompt = v; "moss" -> mossPrompt = v; "moss-base" -> mossBasePrompt = v; "ideogram" -> ideogramPrompt = v; "wan" -> wanPrompt = v; else -> animaPrompt = v } }
     /** Puts back each model's saved prompt; [saved] gives the stored text for a model id, or null for none. */
     fun restorePrompts(saved: (String) -> String?) {
         saved("anima")?.let { animaPrompt = it }; saved("klein")?.let { kleinPrompt = it }; saved("krea")?.let { kreaPrompt = it }; saved("qwen")?.let { qwenPrompt = it }
-        saved("fibo")?.let { fiboPrompt = it }; saved("moss")?.let { mossPrompt = it }; saved("moss-base")?.let { mossBasePrompt = it }; saved("wan")?.let { wanPrompt = it }
+        saved("fibo")?.let { fiboPrompt = it }; saved("moss")?.let { mossPrompt = it }; saved("moss-base")?.let { mossBasePrompt = it }; saved("ideogram")?.let { ideogramPrompt = it }; saved("wan")?.let { wanPrompt = it }
     }
     var edit by mutableStateOf<Bitmap?>(null)  // Klein / Qwen: the picture to change (cropped per size); null = new picture
     var seed by mutableStateOf(Random.nextLong(0, 1_000_000_000))
@@ -221,8 +222,9 @@ const val NOCTQ_DIR = "noctq"
 const val FIBO_TIME = "edits only · 4 steps"
 const val MOSS_TIME = "8 steps"
 const val MOSS_BASE_TIME = "30 steps, slow"
+const val IDEOGRAM_TIME = "12 steps, slow"
 /** The models that draw one 768x768 size only, with no size or memory choices. */
-val BIG_MODELS = setOf("qwen", "fibo", "moss", "moss-base", "wan", "krea")
+val BIG_MODELS = setOf("qwen", "fibo", "moss", "moss-base", "ideogram", "wan", "krea")
 const val WAN_TIME = "17 frames, a looping video"
 const val WAN_LONG_TIME = "49 frames, a 3-second video"
 const val WAN_GPU_TIME = "49 frames, a 3-second video, on the graphics chip"
@@ -650,6 +652,7 @@ fun Create(
     val fibo = s.model == "fibo"
     val moss = s.model == "moss"
     val mossBase = s.model == "moss-base"
+    val ideogram = s.model == "ideogram"
     val krea = s.model == "krea"
     val wan = s.model == "wan"
     val big = s.model in BIG_MODELS   // one 768x768 size, no size or memory choices
@@ -711,6 +714,7 @@ fun Create(
                         mossBase -> " It draws 768×768 pictures from plain sentences in 30 steps, slower and more varied than MOSS-Image, with guidance and a negative prompt. It shares MOSS-Image's prompt reader when both are installed. It does not edit."
                         wan -> " It turns one of your pictures into a short looping video that moves as you describe."
                         krea -> " It draws 768×768 pictures from plain sentences in 8 steps. It does not edit."
+                        ideogram -> " It draws 768×768 pictures from plain sentences, good at lettering, and edits your pictures as you describe, in 12 steps (about 10 GB)."
                         else -> ""
                     })
                     val dl = ModelStore.byId(s.model).active(ctx).id
@@ -844,6 +848,7 @@ fun Create(
             fibo -> if (GpuEngine.useForFibo(ctx)) FIBO_GPU_TIME else FIBO_TIME
             moss -> if (GpuEngine.useForMoss(ctx)) MOSS_GPU_TIME else MOSS_TIME
             mossBase -> MOSS_BASE_TIME
+            ideogram -> IDEOGRAM_TIME
             wan -> wanTime(ctx)
             krea -> KREA_TIME
             qwen -> if (s.qwenDrawing == "noctq") NOCTQ_TIME else QWEN_TIME; else -> SIZE_TIERS[s.tier].second }

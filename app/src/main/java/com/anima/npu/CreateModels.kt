@@ -17,6 +17,7 @@ fun createChoices(noctq: Boolean): List<ModelChoice> = listOfNotNull(
     ModelChoice("fibo", null, "Fibo 2.0 (edits)"),
     ModelChoice("moss", null, "MOSS-Image"),
     ModelChoice("moss-base", null, "MOSS Base"),
+    ModelChoice("ideogram", null, "Ideogram 4.6"),
     ModelChoice("wan", null, "Wan 2.2 (moving picture)"),
 )
 
@@ -29,7 +30,7 @@ val TEXT_ONLY = setOf("anima", "krea", "moss", "moss-base")
 /** Whether [model] uses the picture chosen to edit (Anima's guide picture is separate). [qwenEdits]: the installed Qwen
  *  can edit (not the small download, not the graphics-chip version). */
 fun takesPicture(model: String, qwenEdits: Boolean) =
-    model in NEEDS_PICTURE || model == "klein" || (model == "qwen" && qwenEdits)
+    model in NEEDS_PICTURE || model == "klein" || model == "ideogram" || (model == "qwen" && qwenEdits)
 
 /** A guidance slider's range and the model's usual value. */
 data class GuidanceSpec(val min: Float, val max: Float, val usual: Float)

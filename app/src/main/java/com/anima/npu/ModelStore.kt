@@ -130,6 +130,10 @@ class ModelStore(
             "moss-base", "MOSS Base",
             "MOSS-Image Base is released under the Apache 2.0 licence.",
             "$HF/moss-base-qnn-8elite/resolve/main/manifest.json", "$HF/moss-base-qnn-8elite-gen5/resolve/main/manifest.json", "moss-base/")
+        val IDEOGRAM = ModelStore(
+            "ideogram", "Ideogram 4.6",
+            "Ideogram 4.6 dev is released by Ideogram under the Ideogram Model License: non-commercial use only.",
+            "$HF/ideogram-4.6-qnn-8elite/resolve/main/manifest.json", "$HF/ideogram-4.6-qnn-8elite-gen5/resolve/main/manifest.json", "ideogram/")
         val WAN = ModelStore(
             "wan", "Wan 2.2 clips",
             "Wan 2.2 (Alibaba), its LightTAE decoder and the umT5 prompt reader are released under the Apache 2.0 " +
@@ -144,11 +148,11 @@ class ModelStore(
             "smallchat", "Qwen3.5 0.8B (small chat)",
             "Qwen3.5 0.8B is released by the Qwen team (Alibaba) under the Apache 2.0 licence.",
             "$CHAT/smallchat/manifest.json", "$CHAT/smallchat/manifest.json", "smallchat/", sameFilesOnGpu = true)
-        val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, WAN, LING, SMALLCHAT)
+        val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, IDEOGRAM, WAN, LING, SMALLCHAT)
         /** The picture models, for the Create screen's picker. */
-        val PICTURE = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE)
+        val PICTURE = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, IDEOGRAM)
         /** The first-run setup's lists: what makes pictures (and clips), and the chat models. */
-        val SETUP_PICTURE = listOf(ANIMA, MOSS, MOSS_BASE, FIBO, WAN, QWEN, KLEIN, KREA)
+        val SETUP_PICTURE = listOf(ANIMA, MOSS, MOSS_BASE, IDEOGRAM, FIBO, WAN, QWEN, KLEIN, KREA)
         val SETUP_CHAT = listOf(LING, SMALLCHAT)
         /** The chat models this phone can use: without the AI chip only the small one, on the processor. */
         val chatHere get() = if (LocalLing.onProcessor) listOf(SMALLCHAT) else SETUP_CHAT

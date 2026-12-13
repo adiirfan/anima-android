@@ -33,6 +33,7 @@ object DrawSettings {
             val sampler = File(dir, "sampler.txt").takeIf { it.isFile }?.readText()?.trim()?.ifEmpty { null } ?: "er_sde"
             Usual(levels(File(dir, "sigmas.txt")) ?: 30, sampler)
         }
+        "ideogram" -> Usual(levels(File(ModelStore.IDEOGRAM.modelDir(ctx), "sigmas.txt")) ?: 12, "euler")
         "wan" -> Usual(4, "lcm")
         else -> Usual(8, "euler")   // Anima: the Create page's default; its jobs always carry their own count
     }

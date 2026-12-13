@@ -106,6 +106,54 @@ object Sampling {
     /** Evenly spaced times from 1 down (not reaching 0), through the curve: the few-step models' own rule. */
     fun nodes(c: Curve, steps: Int) = DoubleArray(steps) { k -> c.sigma(1 - k.toDouble() / steps) }
 
+    /**
+     * ComfyUI's Ideogram4Scheduler (4.6: mu 1.25, std 2.25, alpha 0.25): times spread along a normal curve whose middle
+     * moves with the picture size; the levels of every step, without the final 0.
+     */
+    fun ideogramLevels(steps: Int, width: Int, height: Int, mu: Double = 1.25, std: Double = 2.25, alpha: Double = 0.25): DoubleArray {
+        require(steps >= 1)
+        val mean = mu + alpha * ln(width.toDouble() * height / (512.0 * 512.0))
+        val lo = 1.0 / (1.0 + exp(0.5 * 18.0)); val hi = 1.0 / (1.0 + exp(0.5 * -15.0))
+        // u from 0 to 1 in steps + 1 points; t = 1 - expit(mean + std * ndtri(u)); levels = 1 - t, last first
+        val t = DoubleArray(steps + 1) { k ->
+            val z = mean + std * ndtri(k.toDouble() / steps)
+            (1.0 - 1.0 / (1.0 + exp(-z))).coerceIn(lo, hi)
+        }
+        return DoubleArray(steps) { k -> 1.0 - t[steps - k] }
+    }
+
+    /** The standard normal's inverse (scipy ndtri): Acklam's rational fit, one Halley step on erfc; +-infinity at 1 / 0. */
+    fun ndtri(p: Double): Double {
+        if (p <= 0.0) return Double.NEGATIVE_INFINITY
+        if (p >= 1.0) return Double.POSITIVE_INFINITY
+        val a = doubleArrayOf(-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02,
+            -3.066479806614716e+01, 2.506628277459239e+00)
+        val b = doubleArrayOf(-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01,
+            -1.328068155288572e+01)
+        val c = doubleArrayOf(-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00,
+            4.374664141464968e+00, 2.938163982698783e+00)
+        val d = doubleArrayOf(7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00)
+        val x = when {
+            p < 0.02425 -> { val q = kotlin.math.sqrt(-2 * ln(p))
+                (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1) }
+            p > 1 - 0.02425 -> { val q = kotlin.math.sqrt(-2 * ln(1 - p))
+                -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1) }
+            else -> { val q = p - 0.5; val r = q * q
+                (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1) }
+        }
+        val e = 0.5 * erfc(-x / kotlin.math.sqrt(2.0)) - p
+        val u = e * kotlin.math.sqrt(2 * Math.PI) * exp(x * x / 2)
+        return x - u / (1 + x * u / 2)
+    }
+
+    /** erfc to about 1e-7 relative (Numerical Recipes' Chebyshev fit). */
+    private fun erfc(x: Double): Double {
+        val z = abs(x); val t = 1 / (1 + 0.5 * z)
+        val r = t * exp(-z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 +
+            t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))))
+        return if (x >= 0) r else 2 - r
+    }
+
     /** comfy_extras/nodes_flux.py get_schedule: Klein's empirical mu for [seq] picture tokens and [steps]. */
     fun kleinMu(steps: Int, seq: Int): Double {
         val a1 = 8.73809524e-05; val b1 = 1.89833333; val a2 = 0.00016927; val b2 = 0.45666666
@@ -134,6 +182,7 @@ object Sampling {
             }
             "fibo" -> Model(name, defaultSteps, defaultSampler, Curve.Mu(1.15)) { n -> nodes(Curve.Mu(1.15), n) }
             "moss", "moss-base" -> Model(name, defaultSteps, defaultSampler, Curve.Shift(5.0)) { n -> schedule(Curve.Shift(5.0), "simple", n) }
+            "ideogram" -> Model(name, defaultSteps, defaultSampler, Curve.Shift(1.0)) { n -> ideogramLevels(n, width, height) }
             "wan" -> Model(name, defaultSteps, defaultSampler, Curve.Shift(5.0)) { n -> nodes(Curve.Shift(5.0), n) }
             else -> Model(name, defaultSteps, defaultSampler, Curve.Shift(3.0), null)   // Anima
         }

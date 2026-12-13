@@ -40,6 +40,7 @@ internal val MODEL_ABOUT = mapOf(
     "anima" to "Anime-style pictures from a prompt, in six sizes. The quickest to draw.",
     "moss" to "768×768 pictures from plain sentences, in 8 steps.",
     "moss-base" to "768×768 pictures, slower and more varied, with guidance and a negative prompt.",
+    "ideogram" to "768×768 pictures with readable lettering, and edits of your pictures, in 12 steps.",
     "fibo" to "Changes your own pictures as you describe. Edits only.",
     "wan" to "Turns one of your pictures into a short moving clip.",
     "qwen" to "768×768 pictures from plain sentences, and edits your pictures.",

@@ -47,6 +47,7 @@ object Drawer {
             "fibo" -> if (GpuEngine.useForFibo(ctx)) null else Engines.ensureFibo()
             "moss" -> if (GpuEngine.useForMoss(ctx)) null else Engines.ensureMoss(ModelStore.MOSS)
             "moss-base" -> Engines.ensureMoss(ModelStore.MOSS_BASE)
+            "ideogram" -> Engines.ensureIdeogram()
             "wan" -> if (GpuEngine.useForWan(ctx)) null else Engines.ensureWan()
             "upscale" -> null
             else -> if (GpuEngine.useForAnima(ctx)) null else Engines.ensureAnima()
@@ -102,6 +103,15 @@ object Drawer {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras)
                 } else { ai(); npuModelLoras(ctx, j.model, loras); Engine.mossGenerate(cond, unc, j.seed, g, p) }
+            }
+            "ideogram" -> {   // AI chip only; a picture to edit is optional
+                val e = src?.let { guidePixels(it, w, h) }
+                val feats = IdeogramReader.read(ctx, ModelStore.IDEOGRAM, j.prompt, aiChip = Chip.supported)
+                ai(); npuModelLoras(ctx, "ideogram", loras)
+                Engine.ideogramGenerate(feats, e, j.seed, p)
+                    ?.also { android.util.Log.i("anima", "ideogram times: " + Engine.ideogramTimes().joinToString { "%.0f".format(it) }) }
+                    // an edit: what it did not mean to change comes back from the original (Ideogram's snapback)
+                    ?.let { px -> if (e != null) Snapback.apply(px, e, w, h) else px }
             }
             "fibo" -> {
                 val e = src?.let { guidePixels(it, w, h) } ?: error("Fibo only edits pictures: choose a picture to edit")
@@ -170,7 +180,7 @@ object Drawer {
         val ms = System.currentTimeMillis() - t0
         // the gallery's Edits filter: a picture made from another one by an editing model (Anima's guide picture only
         // guides the layout, so that drawing stays a Picture)
-        val kind = if (j.sourceFile != null && j.model in setOf("klein", "qwen", "fibo")) "edit" else "picture"
+        val kind = if (j.sourceFile != null && j.model in setOf("klein", "qwen", "fibo", "ideogram")) "edit" else "picture"
         val entry = Gallery.save(ctx, bmp, j.prompt, j.seed, plan.steps, ms, kind, j.sampler, j.scheduler, j.loras)
         Result(bmp, entry, ms)
     }

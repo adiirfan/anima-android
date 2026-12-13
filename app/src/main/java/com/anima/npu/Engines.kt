@@ -21,6 +21,7 @@ object Engines {
     private var qwen: String? = null   // the Qwen drawing model it was started with ("qwen" or "noctq")
     private var fibo = false
     private var mossDir: String? = null   // the MOSS folder the engine has loaded, if any
+    private var ideogram = false
     private var wan = false
     var memoryMode = 1
         private set
@@ -118,6 +119,16 @@ object Engines {
         }
     }
 
+    /** Ideogram 4.6 dev, from its own folder (the reader runs per picture in [IdeogramReader]). */
+    suspend fun ensureIdeogram(): String? = lock.withLock {
+        withContext(Dispatchers.Default) {
+            if (ideogram) return@withContext null
+            Engine.ideogramInit(ModelStore.IDEOGRAM.modelDir(app).absolutePath, libDir)?.let { return@withContext it }
+            ideogram = true
+            null
+        }
+    }
+
     /** Wan 2.2 clips, from their own folder (the prompt reader is llama.cpp, started per clip by [WanReader]). */
     suspend fun ensureWan(): String? = lock.withLock {
         withContext(Dispatchers.Default) {
@@ -136,7 +147,7 @@ object Engines {
 
     /** After a model download: the engine reads its files afresh next time. */
     fun invalidate(model: String) {
-        when (model) { "klein" -> klein = false; "krea" -> krea = false; "qwen" -> qwen = null; "fibo" -> fibo = false; "moss", "moss-base" -> mossDir = null; "wan" -> wan = false; else -> anima = false }
+        when (model) { "klein" -> klein = false; "krea" -> krea = false; "qwen" -> qwen = null; "fibo" -> fibo = false; "moss", "moss-base" -> mossDir = null; "ideogram" -> ideogram = false; "wan" -> wan = false; else -> anima = false }
     }
 
     fun release() = Engine.release()

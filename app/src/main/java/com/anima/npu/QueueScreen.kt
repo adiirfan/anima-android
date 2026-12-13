@@ -82,6 +82,7 @@ internal fun modelName(j: Job) = when (j.model) {
     "fibo" -> "Fibo edit"
     "moss" -> "MOSS"
     "moss-base" -> "MOSS Base"
+    "ideogram" -> "Ideogram"
     "wan" -> "Wan clip"
     "upscale" -> "Upscale"
     "klein" -> "Klein"
