@@ -39,6 +39,16 @@ class CreateModelsTest {
         for (id in menuIds) { s.model = id; assertEquals("prompt for $id", s.prompt) }
     }
 
+    /** Clearing the active model's prompt leaves the other models' prompts untouched. */
+    @Test fun clearingPromptOnlyClearsActiveModel() {
+        val s = CreateState()
+        for (id in menuIds) { s.model = id; s.prompt = "prompt for $id" }
+        s.model = "klein"
+        s.prompt = ""
+        assertEquals("", s.prompt)
+        for (id in menuIds - "klein") { s.model = id; assertEquals("prompt for $id", s.prompt) }
+    }
+
     /** A model with no name of its own shows as "Anima" on the Queue page. */
     @Test fun everyModelHasItsOwnQueueName() {
         for (id in menuIds - "anima") {
