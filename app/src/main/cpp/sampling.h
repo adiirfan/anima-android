@@ -7,6 +7,7 @@
 // A model's own sampler with its own schedule gives exactly the numbers its old loop did (same float maths, same
 // noise order), so default pictures do not change.
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <string>
@@ -46,6 +47,10 @@ struct Hooks {
     double erSdeFirst = 0.99997997;   // see erSdeFirst()
 };
 
+// Set from the app's Stop button (Engine.stopDrawing): the drawing ends before its next model run, with "stopped".
+// One flag for every engine (only one picture is drawn at a time); the app clears it before each picture.
+inline std::atomic<bool>& stopFlag() { static std::atomic<bool> f{false}; return f; }
+
 // ER-SDE's noise scaler (ComfyUI sample_er_sde default).
 inline double erNoiseScaler(double x) { return x * (std::exp(std::pow(x, 0.3)) + 10.0); }
 
@@ -62,6 +67,7 @@ inline bool run(int kind, const std::vector<double>& sig, std::vector<float>& x,
     std::vector<float> v(n), d(n), old(n), oldD(n), nz, x2, v2;
     int calls = 0;
     auto eval = [&](const std::vector<float>& at, double s, std::vector<float>& out) {
+        if (stopFlag()) { *err = "stopped"; return false; }
         out.resize(n);
         return h.eval(at, s, calls++, out);
     };

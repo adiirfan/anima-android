@@ -146,4 +146,7 @@ object Engine {
     external fun setSampling(sampler: Int, sigmas: DoubleArray?, erFirst: Double)
 
     external fun release()
+
+    /** On: the drawing in progress ends before its next step, with "stopped" (DrawStop). Off before each picture. */
+    external fun stopDrawing(on: Boolean)
 }
