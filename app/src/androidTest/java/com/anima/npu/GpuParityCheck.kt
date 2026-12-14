@@ -73,7 +73,11 @@ class GpuParityCheck {
     @Test fun draw() = runBlocking {
         val labels = args.getString("jobs")?.split(",")?.filter { it.isNotBlank() } ?: return@runBlocking
         val prefs = ctx.getSharedPreferences("anima", Context.MODE_PRIVATE)
-        val before = prefs.all.toMap()
+        // the phone's own choices go to a file before anything changes: a run stopped partway (killed, cable pulled)
+        // never reaches the finally below, and the next run puts them back from the file first
+        val saved = File(ctx.filesDir, "parity-prefs.json")
+        val before = if (saved.exists()) readPrefs(saved).also { restore(prefs, it); say("restored the settings a stopped run left") }
+            else prefs.all.toMap().also { writePrefs(saved, it) }
         val keep = File(ctx.filesDir, "keep-work").apply { writeText("") }
         val lock = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "anima:paritycheck").apply { acquire(6 * 3600_000L) }
@@ -106,13 +110,28 @@ class GpuParityCheck {
         } finally {
             keep.delete()
             lock.release()
-            // the phone's own choices back
-            prefs.edit().apply {
-                for (k in prefs.all.keys) if (k !in before) remove(k)
-                for ((k, v) in before) when (v) { is String -> putString(k, v); is Int -> putInt(k, v); is Boolean -> putBoolean(k, v)
-                    is Float -> putFloat(k, v); is Long -> putLong(k, v) }
-            }.commit()
+            restore(prefs, before)   // the phone's own choices back
+            saved.delete()
         }
+    }
+
+    private fun restore(prefs: android.content.SharedPreferences, before: Map<String, Any?>) {
+        prefs.edit().apply {
+            for (k in prefs.all.keys) if (k !in before) remove(k)
+            for ((k, v) in before) when (v) { is String -> putString(k, v); is Int -> putInt(k, v); is Boolean -> putBoolean(k, v)
+                is Float -> putFloat(k, v); is Long -> putLong(k, v) }
+        }.commit()
+    }
+
+    // each value keeps its kind, so an Int comes back an Int (a plain JSON number would not say which)
+    private fun writePrefs(f: File, m: Map<String, Any?>) = f.writeText(org.json.JSONObject().apply {
+        for ((k, v) in m) when (v) { is String -> put(k, "s:$v"); is Int -> put(k, "i:$v"); is Boolean -> put(k, "b:$v")
+            is Float -> put(k, "f:$v"); is Long -> put(k, "l:$v") }
+    }.toString())
+
+    private fun readPrefs(f: File): Map<String, Any?> = org.json.JSONObject(f.readText()).let { o ->
+        o.keys().asSequence().associateWith { k -> val s = o.getString(k); val v = s.substring(2)
+            when (s[0]) { 'i' -> v.toInt(); 'b' -> v.toBoolean(); 'f' -> v.toFloat(); 'l' -> v.toLong(); else -> v } }
     }
 
     private companion object { const val TAG = "GpuParityCheck" }
