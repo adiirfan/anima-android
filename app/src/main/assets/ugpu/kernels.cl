@@ -293,6 +293,15 @@ __kernel void lnmod2(__global const float4 *res, __global const float4 *sh, __gl
 //   q: rms * qw * qscale, rope (if ROPE), written in X layout to Qo (n, h*16 + d8)          (when DO_Q)
 //   k: rms * kw, rope, written in W layout to Ko: texel (n/4, h*64 + d/2)                    (when DO_K)
 //   v: written in W layout to Vo: texel (h*32 + d/4, n/2)                                    (when DO_V)
+// HD: channels per attention head (128 for every model but Ideogram's 256); HDT: its 8-channel texels. QKEPS: the
+// q / k norms' epsilon.
+#ifndef HD
+#define HD 128
+#endif
+#define HDT (HD / 8)
+#ifndef QKEPS
+#define QKEPS 1e-6f
+#endif
 // qr / kr / vr: X-layout row where q / k / v channel 0 sits in the input
 #ifndef QKFULL
 #define QKFULL 0
@@ -311,24 +320,24 @@ __kernel void attnprep(__read_only image2d_t In, int N, int qr, int kr, int vr,
     const int n0 = get_global_id(0) * 4, h = get_global_id(1), hk = h / KVR;
     if (n0 >= N) return;
 #if QKFULL
-    qw += h * 128; kw += h * 128;
+    qw += h * HD; kw += h * HD;
 #endif
 #if DO_Q
     for (int t = 0; t < 4 && n0 + t < N; t++) {
         const int n = n0 + t;
         float ss = 0;
-        for (int c = 0; c < 16; c++) { float8 a = convert_float8(LD8(In, n, qr + h * 16 + c)); ss += dot(a.lo, a.lo) + dot(a.hi, a.hi); }
+        for (int c = 0; c < HDT; c++) { float8 a = convert_float8(LD8(In, n, qr + h * HDT + c)); ss += dot(a.lo, a.lo) + dot(a.hi, a.hi); }
 #if QKFULL
         const float rs = rq[n] * qscale;
 #else
-        const float rs = rsqrt(ss / 128 + 1e-6f) * qscale;
+        const float rs = rsqrt(ss / HD + QKEPS) * qscale;
 #endif
-        for (int c = 0; c < 16; c++) {
-            float8 a = convert_float8(LD8(In, n, qr + h * 16 + c)) * vload8(c, qw) * rs;
+        for (int c = 0; c < HDT; c++) {
+            float8 a = convert_float8(LD8(In, n, qr + h * HDT + c)) * vload8(c, qw) * rs;
 #if ROPE
-            const int cs = c ^ 8;
-            float8 p = convert_float8(LD8(In, n, qr + h * 16 + cs)) * vload8(cs, qw) * rs;
-            a = a * vload8(c, P + n * 128) + p * vload8(c, Q + n * 128);
+            const int cs = c ^ (HDT / 2);
+            float8 p = convert_float8(LD8(In, n, qr + h * HDT + cs)) * vload8(cs, qw) * rs;
+            a = a * vload8(c, P + n * HD) + p * vload8(c, Q + n * HD);
 #endif
             ST8(Qo, n, h * 16 + c, convert_half8(a));
         }
@@ -338,39 +347,39 @@ __kernel void attnprep(__read_only image2d_t In, int N, int qr, int kr, int vr,
     float rk[4];
     for (int t = 0; t < 4; t++) {
         float ss = 0;
-        for (int c = 0; c < 16; c++) { float8 a = convert_float8(LD8(In, n0 + t, kr + hk * 16 + c)); ss += dot(a.lo, a.lo) + dot(a.hi, a.hi); }
+        for (int c = 0; c < HDT; c++) { float8 a = convert_float8(LD8(In, n0 + t, kr + hk * HDT + c)); ss += dot(a.lo, a.lo) + dot(a.hi, a.hi); }
 #if QKFULL
         rk[t] = rkf[min(n0 + t, N - 1)];
 #else
-        rk[t] = rsqrt(ss / 128 + 1e-6f);
+        rk[t] = rsqrt(ss / HD + QKEPS);
 #endif
     }
-    for (int c = 0; c < 16; c++) {
+    for (int c = 0; c < HDT; c++) {
         float8 a[4];
         for (int t = 0; t < 4; t++) {
             const int n = min(n0 + t, N - 1);
-            a[t] = convert_float8(LD8(In, n0 + t, kr + hk * 16 + c)) * vload8(c, kw) * rk[t];
+            a[t] = convert_float8(LD8(In, n0 + t, kr + hk * HDT + c)) * vload8(c, kw) * rk[t];
 #if ROPE
-            const int cs = c ^ 8;
-            float8 p = convert_float8(LD8(In, n0 + t, kr + hk * 16 + cs)) * vload8(cs, kw) * rk[t];
-            a[t] = a[t] * vload8(c, P + n * 128) + p * vload8(c, Q + n * 128);
+            const int cs = c ^ (HDT / 2);
+            float8 p = convert_float8(LD8(In, n0 + t, kr + hk * HDT + cs)) * vload8(cs, kw) * rk[t];
+            a[t] = a[t] * vload8(c, P + n * HD) + p * vload8(c, Q + n * HD);
 #endif
         }
         // 8 channels of 4 tokens -> 4 texels, each 4 tokens x 2 channels
-        ST8(Ko, n0 / 4, h * 64 + c * 4 + 0, convert_half8((float8)(a[0].s0, a[1].s0, a[2].s0, a[3].s0, a[0].s1, a[1].s1, a[2].s1, a[3].s1)));
-        ST8(Ko, n0 / 4, h * 64 + c * 4 + 1, convert_half8((float8)(a[0].s2, a[1].s2, a[2].s2, a[3].s2, a[0].s3, a[1].s3, a[2].s3, a[3].s3)));
-        ST8(Ko, n0 / 4, h * 64 + c * 4 + 2, convert_half8((float8)(a[0].s4, a[1].s4, a[2].s4, a[3].s4, a[0].s5, a[1].s5, a[2].s5, a[3].s5)));
-        ST8(Ko, n0 / 4, h * 64 + c * 4 + 3, convert_half8((float8)(a[0].s6, a[1].s6, a[2].s6, a[3].s6, a[0].s7, a[1].s7, a[2].s7, a[3].s7)));
+        ST8(Ko, n0 / 4, h * (HD / 2) + c * 4 + 0, convert_half8((float8)(a[0].s0, a[1].s0, a[2].s0, a[3].s0, a[0].s1, a[1].s1, a[2].s1, a[3].s1)));
+        ST8(Ko, n0 / 4, h * (HD / 2) + c * 4 + 1, convert_half8((float8)(a[0].s2, a[1].s2, a[2].s2, a[3].s2, a[0].s3, a[1].s3, a[2].s3, a[3].s3)));
+        ST8(Ko, n0 / 4, h * (HD / 2) + c * 4 + 2, convert_half8((float8)(a[0].s4, a[1].s4, a[2].s4, a[3].s4, a[0].s5, a[1].s5, a[2].s5, a[3].s5)));
+        ST8(Ko, n0 / 4, h * (HD / 2) + c * 4 + 3, convert_half8((float8)(a[0].s6, a[1].s6, a[2].s6, a[3].s6, a[0].s7, a[1].s7, a[2].s7, a[3].s7)));
     }
 #endif
 #if DO_V
-    for (int c = 0; c < 16; c++) {
-        half8 a0 = LD8(In, n0, vr + hk * 16 + c), a1 = LD8(In, n0 + 1, vr + hk * 16 + c);
-        half8 a2 = LD8(In, n0 + 2, vr + hk * 16 + c), a3 = LD8(In, n0 + 3, vr + hk * 16 + c);
-        ST8(Vo, h * 32 + c * 2, n0 / 2, (half8)(a0.lo, a1.lo));
-        ST8(Vo, h * 32 + c * 2 + 1, n0 / 2, (half8)(a0.hi, a1.hi));
-        ST8(Vo, h * 32 + c * 2, n0 / 2 + 1, (half8)(a2.lo, a3.lo));
-        ST8(Vo, h * 32 + c * 2 + 1, n0 / 2 + 1, (half8)(a2.hi, a3.hi));
+    for (int c = 0; c < HDT; c++) {
+        half8 a0 = LD8(In, n0, vr + hk * HDT + c), a1 = LD8(In, n0 + 1, vr + hk * HDT + c);
+        half8 a2 = LD8(In, n0 + 2, vr + hk * HDT + c), a3 = LD8(In, n0 + 3, vr + hk * HDT + c);
+        ST8(Vo, h * (HD / 4) + c * 2, n0 / 2, (half8)(a0.lo, a1.lo));
+        ST8(Vo, h * (HD / 4) + c * 2 + 1, n0 / 2, (half8)(a0.hi, a1.hi));
+        ST8(Vo, h * (HD / 4) + c * 2, n0 / 2 + 1, (half8)(a2.lo, a3.lo));
+        ST8(Vo, h * (HD / 4) + c * 2 + 1, n0 / 2 + 1, (half8)(a2.hi, a3.hi));
     }
 #endif
 }
@@ -529,26 +538,26 @@ __kernel void prepq(__read_only image2d_t In, int N, int qr, __global const floa
     const int n = get_global_id(0), h = get_global_id(1);
     if (n >= N) return;
 #if QKFULL
-    qw += h * 128;
+    qw += h * HD;
 #endif
-    float8 a[16];
+    float8 a[HDT];
     float ss = 0;
 #pragma unroll
-    for (int c = 0; c < 16; c++) { a[c] = convert_float8(LD8(In, n, qr + h * 16 + c)); ss += dot(a[c].lo, a[c].lo) + dot(a[c].hi, a[c].hi); }
+    for (int c = 0; c < HDT; c++) { a[c] = convert_float8(LD8(In, n, qr + h * HDT + c)); ss += dot(a[c].lo, a[c].lo) + dot(a[c].hi, a[c].hi); }
 #if QKFULL
     const float rs = rq[n] * qscale;
 #else
-    const float rs = rsqrt(ss / 128 + 1e-6f) * qscale;
+    const float rs = rsqrt(ss / HD + QKEPS) * qscale;
 #endif
 #pragma unroll
-    for (int c = 0; c < 16; c++) a[c] *= vload8(c, qw) * rs;
+    for (int c = 0; c < HDT; c++) a[c] *= vload8(c, qw) * rs;
 #pragma unroll
-    for (int c = 0; c < 16; c++) {
+    for (int c = 0; c < HDT; c++) {
         float8 o = a[c];
 #if ROPE
-        o = o * vload8(c, P + n * 128) + a[c ^ 8] * vload8(c, Q + n * 128);
+        o = o * vload8(c, P + n * HD) + a[c ^ (HDT / 2)] * vload8(c, Q + n * HD);
 #endif
-        ST8(Qo, n, h * 16 + c, convert_half8(o));
+        ST8(Qo, n, h * HDT + c, convert_half8(o));
     }
 }
 
@@ -701,6 +710,9 @@ __kernel void loraend(__read_only image2d_t S, __read_only image2d_t L, int n0, 
 // res (channel groups first: res[c * N + n]) += rms_norm(A[n]) * w, A an X-layout image (n, c8) of Dm channels.
 // Fibo's norms after a layer's output ("sandwich" norms) with the gate folded into w. One work group of 64 per token:
 // launch (64, rows), local (64, 1), offset the first row on dimension 1.
+#ifndef RAEPS
+#define RAEPS 1e-6f   // the after-layer norms' epsilon (Ideogram 1e-5)
+#endif
 __kernel void rmsadd(__read_only image2d_t A, __global float4 *res, __global const float4 *w, int N, int Dm) {
     const int l = get_local_id(0), n = get_global_id(1);
     __local float red[64];
@@ -709,7 +721,7 @@ __kernel void rmsadd(__read_only image2d_t A, __global float4 *res, __global con
     red[l] = s;
     barrier(CLK_LOCAL_MEM_FENCE);
     for (int k = 32; k > 0; k >>= 1) { if (l < k) red[l] += red[l + k]; barrier(CLK_LOCAL_MEM_FENCE); }
-    const float r = rsqrt(red[0] / Dm + 1e-6f);
+    const float r = rsqrt(red[0] / Dm + RAEPS);
     for (int c8 = l; c8 < Dm / 8; c8 += 64) {
         const float8 v = convert_float8(LD8(A, n, c8)) * r;
         res[(size_t)(2 * c8) * N + n] += v.lo * w[2 * c8];
