@@ -76,7 +76,7 @@ object GpuEngine {
     @Volatile var vulkanFallbacks = 0
     @Volatile var lastFallback: String? = null
     /** The models the Vulkan engine can draw, for the Settings text. */
-    const val VULKAN_MODELS = "Anima, Klein, Krea, Qwen-Image, Fibo, MOSS and Wan"
+    const val VULKAN_MODELS = "Anima, Klein, Krea, Qwen-Image, Fibo, MOSS, MOSS Base, Ideogram and Wan"
     /**
      * Vulkan draws when picked, or automatically on the chip it was checked on: the Snapdragon 8 Elite Gen 5's
      * graphics chip has a block for 8-bit matrix maths that only Vulkan reaches (about 1.5x faster per step with a

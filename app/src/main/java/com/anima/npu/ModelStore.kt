@@ -225,7 +225,7 @@ class ModelStore(
     fun cachedManifest(ctx: Context): Manifest? =
         manifestFile(ctx).takeIf { it.isFile }?.let { runCatching { parse(it.readText()) }.getOrNull() }
 
-    private fun parse(s: String): Manifest {
+    internal fun parse(s: String): Manifest {
         val o = JSONObject(s)
         fun files(a: org.json.JSONArray) = List(a.length()) { i ->
             val f = a.getJSONObject(i)
