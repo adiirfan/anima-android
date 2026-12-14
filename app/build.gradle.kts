@@ -50,7 +50,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.core:core-ktx:1.13.1")   // FileProvider for app updates
     implementation("ai.djl.huggingface:tokenizers:0.33.0")
-    implementation("ai.djl.android:tokenizer-native:0.33.0")
+    // the tokenizer's phone library is our own build of the same 0.33.0 source (jniLibs/arm64-v8a/libdjl_tokenizer.so,
+    // tools/build-djl-tokenizer.sh): the published one is laid out for 4 KB memory pages, and Android 16 warns about it
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")   // Android's org.json is a stub in JVM tests
     // the on-phone release check (androidTest/ReleaseCheck.kt): taps through the real app like a person

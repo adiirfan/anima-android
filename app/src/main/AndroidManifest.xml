@@ -45,6 +45,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
         <!-- The app's icon in the launcher: one entry per built-in icon, only one switched on at a time (AppIcon.kt,
