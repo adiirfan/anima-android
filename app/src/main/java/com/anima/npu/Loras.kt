@@ -73,8 +73,8 @@ object Loras {
     }
     fun infos(ctx: Context) = infos(dir(ctx))
 
-    /** The LoRAs filed under model [model]. */
-    fun forModel(d: File, model: String) = infos(d).filter { it.model == model }
+    /** The LoRAs model [model] takes (MOSS Base takes those filed under MOSS-Image). */
+    fun forModel(d: File, model: String) = LoraModels.filedUnder(model).let { m -> infos(d).filter { it.model == m } }
     fun forModel(ctx: Context, model: String) = forModel(dir(ctx), model)
 
     fun file(ctx: Context, name: String): File? = File(dir(ctx), name).takeIf { name.isNotEmpty() && '/' !in name && it.isFile }

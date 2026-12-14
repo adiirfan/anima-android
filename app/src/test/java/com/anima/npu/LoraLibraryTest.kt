@@ -74,6 +74,34 @@ class LoraLibraryTest {
         assertTrue(Loras.forModel(d, "klein").isEmpty())
     }
 
+    /** A tiny made-up LoRA for [spec]: its first two layers, rank 2, kohya names. */
+    private fun tiny(f: File, spec: ModelSpec) {
+        val head = org.json.JSONObject(); val data = java.io.ByteArrayOutputStream(); var off = 0L
+        fun put(name: String, rows: Int, cols: Int) {
+            data.write(ByteArray(rows * cols * 4))
+            head.put(name, org.json.JSONObject().put("dtype", "F32").put("shape", org.json.JSONArray(listOf(rows, cols)))
+                .put("data_offsets", org.json.JSONArray(listOf(off, off + rows * cols * 4L))))
+            off += rows * cols * 4L
+        }
+        for (l in spec.layers.take(2)) {
+            val p = "lora_unet_" + l.path.replace("{i}", "0").replace('.', '_')
+            put("$p.lora_down.weight", 2, l.inputs); put("$p.lora_up.weight", l.outputs, 2)
+        }
+        val hb = head.toString().toByteArray()
+        f.outputStream().use { o ->
+            o.write(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(hb.size.toLong()).array())
+            o.write(hb); data.writeTo(o)
+        }
+    }
+
+    @Test fun mossBaseListsTheLorasMadeForMoss() {
+        // MOSS Base has MOSS-Image's layers, so its LoRAs are filed under MOSS; its menu must still offer them
+        val d = dir()
+        tiny(File(d, "moss_look.safetensors"), LoraModels.MOSS)
+        assertEquals(listOf("moss_look.safetensors"), Loras.forModel(d, "moss").map { it.file })
+        assertEquals(listOf("moss_look.safetensors"), Loras.forModel(d, "moss-base").map { it.file })
+    }
+
     @Test fun removeDropsTheIndexEntry() {
         val d = dir()
         put(d, "tiny_kohya.safetensors")

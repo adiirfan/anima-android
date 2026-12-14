@@ -180,5 +180,8 @@ object LoraModels {
     /** In the app's model order (createChoices). Noct Q is Qwen with other drawing files: it shares Qwen's LoRAs. */
     val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, WAN, IDEOGRAM)
 
+    /** The model a LoRA for [id] is filed under: MOSS Base's LoRAs are MOSS-Image's (same layers, found as MOSS). */
+    fun filedUnder(id: String) = if (id == MOSS_BASE.id) MOSS.id else id
+
     fun byId(id: String): ModelSpec? = ALL.firstOrNull { it.id == id }
 }
