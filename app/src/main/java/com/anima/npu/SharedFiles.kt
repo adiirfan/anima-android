@@ -3,7 +3,8 @@ package com.anima.npu
 import java.io.File
 
 /**
- * Files two models have in common (MOSS-Image and MOSS Base share their 4.8 GB prompt reader, byte for byte).
+ * Files two downloads have in common (MOSS-Image and MOSS Base share their 4.8 GB prompt reader, byte for byte; the
+ * AI-chip and graphics-chip Ideogram downloads share their 4.5 GB one).
  * A model never downloads a file another installed model already holds with the same name and checksum: its record
  * (installed.json) says "borrow:<that model's id>" instead of the checksum. When the holder is deleted, the file is
  * moved (renamed, no copying) to one model that borrows it, which then owns it. So the reader is downloaded once and
@@ -28,7 +29,7 @@ object SharedFiles {
      * with the same bytes (fdec.bin is Fibo's decoder too, lora_slots.json is the same for both MOSS builds) are read
      * from the model's own folder by the engines, so they are always downloaded.
      */
-    private val SHAREABLE = setOf(MossReader.FILE)
+    private val SHAREABLE = setOf(MossReader.FILE, IdeogramReader.FILE)
 
     /** [lender] for a file a download may borrow, else null. */
     fun borrowable(name: String, sha: String, others: Map<String, Pair<File, Map<String, String>>>): String? =

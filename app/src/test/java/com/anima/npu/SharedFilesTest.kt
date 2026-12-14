@@ -37,6 +37,16 @@ class SharedFilesTest {
         assertEquals("moss", SharedFiles.borrowable(MossReader.FILE, "r", others))
     }
 
+    // Ideogram's two downloads (AI chip, graphics chip) list the same 4.5 GB reader; it is always found through
+    // ModelStore.file (IdeogramReader.read), so the second download borrows it
+    @Test fun ideogramsReaderIsBorrowedToo() {
+        val ideo = dir("ideogram").with(IdeogramReader.FILE).with("latent.f32")
+        val others = mapOf("ideogram" to (ideo to mapOf(IdeogramReader.FILE to "r", "latent.f32" to "l")))
+        assertEquals("ideogram", SharedFiles.borrowable(IdeogramReader.FILE, "r", others))
+        // the AI-chip engine reads latent.f32 from its own folder: never borrowed
+        assertNull(SharedFiles.borrowable("latent.f32", "l", others))
+    }
+
     @Test fun borrowedRecordsAreNotLentOnward() {
         // a model that itself borrows the reader does not hold it: only the real holder lends
         val base = dir("base")
