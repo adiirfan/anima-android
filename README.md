@@ -24,7 +24,7 @@ The larger models need a lot of memory and are much slower on older phones.
 | **Qwen-Image 2.1 Turbo** (8 steps) | 768×768 pictures, and picture editing | about 2½ min; edits about 5 min |
 | **Fibo 2.0** | Picture editing only | about 75 s |
 | **MOSS-Image** (8-step version) | Pictures | about 1¾ min |
-| **MOSS Base** | 768×768 pictures in 30 steps, slower and more varied, with a guidance setting and a negative prompt | about 12 min† |
+| **MOSS Base** | 768×768 pictures in 30 steps, slower and more varied | about 12 min† |
 | **Ideogram 4.6 dev** | 768×768 pictures, good at writing text in them, and picture editing | about 4 min; edits about 4½ min† |
 | **Wan 2.2 5B** | Turns a picture into a short moving clip (768×768, 96 frames), saved as MP4 | about 2½ min |
 
@@ -38,6 +38,9 @@ the neural unit of the 8 Elite and 8 Elite Gen 5 only.
   smaller Qwen3.5 0.8B) on the same phone, through llama.cpp's Hexagon backend. Phones without an 8 Elite chip chat
   with Qwen3.5 0.8B on the processor. Ask it for a picture and it picks
   Anima or Qwen-Image, writes the prompt, adds it to the queue, and shows the picture in the conversation.
+- **Guidance and negative prompt.** Every model drawing on the neural unit has a guidance setting and a box for what
+  to keep out of the picture. It is off (1) by default on the fast models; raised, each step draws twice, so a
+  picture takes about twice as long, and above about 1.5 pictures can look burnt. MOSS Base uses it by default (3).
 - **Updates.** The app updates itself from this repo's releases.
 
 ## Samples

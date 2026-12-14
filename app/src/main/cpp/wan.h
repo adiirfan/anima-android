@@ -31,6 +31,7 @@ struct WanResult {
 class Wan {
 public:
     samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: the model's own)
+    samp::Guide guide;       // for the next generate(): above 1 a second pass per step with guide.rows (reader rows)
     ~Wan();
     bool init(const std::string& dir, const std::string& libDir, std::string* err);
     // rows: n x 4096 (the prompt as read by the reader, n <= 512); rgb: the start picture, 768 x 768 x 3 bytes.
@@ -52,6 +53,7 @@ private:
     int ahead_ = 2;     // most blocks loading while one runs (WAN_AHEAD); fewer when memory is short
     int look_ = -1;     // blocks loaded ahead on this phone, measured on the first step (-1: not yet)
     std::map<std::string, Shm> bufs_;
+    std::string pass_;   // "" the prompt's pass, "u" the negative prompt's: its own keys/values, stream and velocity
     std::map<std::string, uint64_t> loraFilled_;   // LoRA slot buffers: the hand-over each was filled from
     bool ready_ = false;
 };

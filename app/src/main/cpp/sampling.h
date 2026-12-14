@@ -24,6 +24,25 @@ struct Choice {
     double erFirst = 0.99997997;   // ER-SDE's first level for this model (see erSdeFirst())
 };
 
+// Guidance for the next picture: above 1 every step runs the model a second time with the negative prompt and pushes
+// the result away from it. The negative prompt comes as token ids or as reader rows, whichever the model reads.
+struct Guide {
+    float g = 1.f;
+    std::vector<int32_t> ids;
+    std::vector<float> rows;
+    std::vector<int32_t> ids2;   // Anima: ids = Qwen ids, ids2 = T5 ids, rows = the T5 emphasis weights
+    bool on() const { return g > 1.f; }
+};
+
+// The guided result u + g (c - u), written over [c].
+inline void mixGuided(std::vector<float>& c, const std::vector<float>& u, float g) {
+    for (size_t k = 0; k < c.size(); k++) c[k] = u[k] + g * (c[k] - u[k]);
+}
+// The same from the chip's half-precision outputs, into [out].
+inline void mixGuided(const _Float16* c, const _Float16* u, float g, std::vector<float>& out) {
+    for (size_t k = 0; k < out.size(); k++) { float a = (float)u[k]; out[k] = a + g * ((float)c[k] - a); }
+}
+
 // The flow models' two noise-level curves for t in (0, 1]: a plain shift (ComfyUI ModelSamplingDiscreteFlow /
 // AuraFlow) and the exponential one (Flux-style mu).
 inline double shiftSigma(double shift, double t) { return shift * t / (1.0 + (shift - 1.0) * t); }

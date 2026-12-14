@@ -35,6 +35,7 @@ std::mutex g_mu;
 GenResult g_last;
 std::string g_error;
 std::atomic<bool> g_releaseLater{false};
+samp::Guide g_guide;       // set by setGuidance() for the next picture, then back to none
 samp::Choice g_sampling;   // set by setSampling() for the next picture, then back to the model's own  // asked to free memory while a picture was being made
 
 std::string str(JNIEnv* env, jstring s) {
@@ -58,7 +59,29 @@ samp::Choice takeSampling() {
     return c;
 }
 
+// The guidance for the next picture only (taken by whichever generate runs next).
+samp::Guide takeGuide() {
+    samp::Guide g = std::move(g_guide);
+    g_guide = samp::Guide();
+    return g;
+}
+
 extern "C" {
+
+// Guidance for the next picture: [g] above 1 runs a second pass per step with the negative prompt, given as token ids
+// ([ids]) or reader rows ([rows]) depending on the model (Anima: Qwen ids, T5 emphasis weights and T5 ids in [ids2]).
+JNIEXPORT void JNICALL Java_com_anima_npu_Engine_setGuidance(JNIEnv* env, jobject, jfloat g, jintArray ids, jfloatArray rows,
+                                                             jintArray ids2) {
+    std::lock_guard<std::mutex> l(g_mu);
+    g_guide = samp::Guide();
+    g_guide.g = g;
+    if (ids) g_guide.ids = ints(env, ids);
+    if (ids2) g_guide.ids2 = ints(env, ids2);
+    if (rows) {
+        g_guide.rows.resize(env->GetArrayLength(rows));
+        env->GetFloatArrayRegion(rows, 0, (jsize)g_guide.rows.size(), g_guide.rows.data());
+    }
+}
 
 // sampler: -1 the model's own, else samp::Kind. sigmas: the noise levels of every step (no final 0), or null for the
 // model's own. erFirst: ER-SDE's first level for this model.
@@ -164,6 +187,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_generate(JNIEnv* env, jobj
     if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
+    req.cfg = takeGuide();
     for (size_t i = 0; i < g_loraRefs.size(); i++) {
         GenRequest::Fp16 f{static_cast<const uint16_t*>(env->GetDirectBufferAddress(g_loraRefs[i])),
                            (size_t)env->GetDirectBufferCapacity(g_loraRefs[i]) / 2};
@@ -265,6 +289,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kleinGenerate(JNIEnv* env,
     if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
+    req.guide = takeGuide();
     g_kleinLast = g_klein.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     dropModelLoras(env);   // one drawing only
     g_error = g_kleinLast.error;
@@ -315,6 +340,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_kreaGenerate(JNIEnv* env, 
     if (g_ideogram) g_ideogram->release();
     if (g_wan) g_wan->release();
     req.sampling = takeSampling();
+    req.guide = takeGuide();
     g_kreaLast = g_krea.generate(req, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     dropModelLoras(env);   // one drawing only
     g_error = g_kreaLast.error;
@@ -370,6 +396,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_qwenGenerate(JNIEnv* env, 
     g_qimgLast = QimgResult();
     std::string err;
     g_qimg->sampling = takeSampling();
+    g_qimg->guide = takeGuide();
     bool ok = g_qimg->generate(ints(env, ids), (uint64_t)seed, width, height, &g_qimgLast, &err,
                                rgb.empty() ? nullptr : rgb.data(), [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     dropModelLoras(env);   // one drawing only
@@ -440,6 +467,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_fiboGenerate(JNIEnv* env, 
     g_fiboLast = FiboResult();
     std::string err;
     g_fibo->sampling = takeSampling();
+    g_fibo->guide = takeGuide();
     bool ok = g_fibo->generate(ints(env, ids), (uint64_t)seed, rgb.data(), &g_fiboLast, &err,
                                [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     dropModelLoras(env);   // one drawing only
@@ -543,6 +571,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_ideogramGenerate(JNIEnv* e
     g_ideogramLast = IdeogramResult();
     std::string err;
     g_ideogram->sampling = takeSampling();
+    g_ideogram->guide = takeGuide();
     bool ok = g_ideogram->generate(f.data(), (int)(f.size() / 53248), edit ? rgb.data() : nullptr, (uint64_t)seed,
                                    &g_ideogramLast, &err, [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     dropModelLoras(env);   // one drawing only
@@ -603,6 +632,7 @@ JNIEXPORT jintArray JNICALL Java_com_anima_npu_Engine_wanGenerate(JNIEnv* env, j
     g_wanLast = WanResult();
     std::string err;
     g_wan->sampling = takeSampling();
+    g_wan->guide = takeGuide();
     bool ok = g_wan->generate(r.data(), (int)(r.size() / 4096), px.data(), (uint64_t)seed, &g_wanLast, &err,
                               [&](int i, int n) { env->CallVoidMethod(progress, onStep, i, n); });
     dropModelLoras(env);   // one drawing only

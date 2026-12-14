@@ -30,6 +30,7 @@ struct IdeogramResult {
 class Ideogram {
 public:
     samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: the model's own)
+    samp::Guide guide;       // for the next generate(): above 1 a second pass per step with guide.rows (reader rows)
     ~Ideogram();
     bool init(const std::string& dir, const std::string& libDir, std::string* err);
     // feats: n rows of 53248 from the reader (the whole template, "<|im_start|>assistant\n" included); editRgb: the
@@ -54,5 +55,6 @@ private:
     std::map<std::string, Shm> bufs_;
     std::vector<float> norm_, time_, scale_, shift_;
     bool ready_ = false;
+    std::string pass_;         // "" the prompt's pass, "u" the negative prompt's: its own prompt-side buffers
     bool loraDirty_ = false;   // the shared LoRA buffers hold a LoRA (to be emptied before a drawing without one)
 };

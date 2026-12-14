@@ -13,6 +13,7 @@
 #include <random>
 
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "anima", __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "anima", __VA_ARGS__)
 #include <cstdlib>
 #include <fstream>
 
@@ -153,12 +154,12 @@ void KleinPipeline::release() {
     dec_.release();  // last: it anchors the scratch group
 }
 
-bool KleinPipeline::runText(const KleinRequest& req, std::vector<float> taps[3], std::string* err) {
-    const int n = (int)req.ids.size();
+bool KleinPipeline::runText(const std::vector<int32_t>& ids, std::vector<float> taps[3], std::string* err) {
+    const int n = (int)ids.size();
     if (n < 1 || n > T) { *err = "prompt too long (" + std::to_string(n) + " > " + std::to_string(T) + " pieces)"; return false; }
     std::vector<float> x((size_t)T * QH), P, Q;
     for (int r = 0; r < T; r++) {
-        int32_t id = r < n ? req.ids[r] : PAD;
+        int32_t id = r < n ? ids[r] : PAD;
         if (id < 0 || (size_t)id >= ROWS) { *err = "bad Qwen id"; return false; }
         const int8_t* row = table_ + (size_t)id * QH;
         for (int k = 0; k < QH; k++) x[(size_t)r * QH + k] = row[k] * scale_[id];
@@ -207,8 +208,11 @@ KleinResult KleinPipeline::generate(const KleinRequest& req, const std::function
     if (mode_ != 0) { for (auto& p : part_) p.release(); dec_.release(); }
 
     double t0 = nowMs();
-    std::vector<float> taps[3];
-    if (!runText(req, taps, &err)) return res;
+    std::vector<float> taps[3], ntaps[3];   // the prompt's, and with guidance the negative prompt's
+    const bool guided = req.guide.on();
+    if (!runText(req.ids, taps, &err)) return res;
+    if (guided && !runText(req.guide.ids, ntaps, &err)) return res;
+    LOGI("Klein: guidance %.2f, %d pass%s per step", req.guide.g, guided ? 2 : 1, guided ? "es" : "");
     dump("t9", taps[0]); dump("t18", taps[1]); dump("t27", taps[2]);
     double t1 = nowMs();
     res.msText = t1 - t0;
@@ -242,7 +246,11 @@ KleinResult KleinPipeline::generate(const KleinRequest& req, const std::function
     std::vector<float> P, Q, kb(L, 0.f);
     ropeDraw(h, w, edit, &P, &Q);
     for (int t = (int)req.ids.size(); t < T; t++) kb[t] = NEG;
+    std::vector<float> kbn(L, 0.f);
+    if (guided) for (int t = (int)req.guide.ids.size(); t < T; t++) kbn[t] = NEG;
     std::vector<float> lat((size_t)C * Li), x((size_t)L * D), x2((size_t)L * D), ms(3 * D), mf(2 * D), out((size_t)Li * C), te(256);
+    std::vector<float> xn, msn, mfn, outn;   // the negative pass's own rows
+    if (guided) { xn.resize(x.size()); msn.resize(ms.size()); mfn.resize(mf.size()); outn.resize(out.size()); }
     std::mt19937_64 rng(req.seed);
     std::normal_distribution<float> nd(0.f, 1.f);
     for (auto& v : lat) v = nd(rng);                 // sigma starts at 1: the latent is the noise itself
@@ -259,24 +267,36 @@ KleinResult KleinPipeline::generate(const KleinRequest& req, const std::function
         temb((float)sd, te.data());
         for (int j = 0; j < Li; j++)
             for (int c = 0; c < C; c++) img[(size_t)j * C + c] = at[(size_t)c * Li + j];
+        // each piece runs for both passes before the next one loads, so pieces loaded per step load once
+        const int NP = guided ? 2 : 1;
         if (!loadPart(0, &err)) return false;
-        if (!runNamed(part_[0], {{"img", img.data()}, {"t9", taps[0].data()}, {"t18", taps[1].data()}, {"t27", taps[2].data()},
-                                 {"temb", te.data()}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                      {{"x", x.data()}, {"ms", ms.data()}, {"mf", mf.data()}}, &err)) return false;
+        for (int p = 0; p < NP; p++) {
+            std::vector<float>* tp = p ? ntaps : taps;
+            if (!runNamed(part_[0], {{"img", img.data()}, {"t9", tp[0].data()}, {"t18", tp[1].data()}, {"t27", tp[2].data()},
+                                     {"temb", te.data()}, {"P", P.data()}, {"Q", Q.data()}, {"kb", (p ? kbn : kb).data()}},
+                          {{"x", (p ? xn : x).data()}, {"ms", (p ? msn : ms).data()}, {"mf", (p ? mfn : mf).data()}}, &err)) return false;
+        }
         if (call == 0) { dump("img0", img); dump("x0", x); dump("ms", ms); dump("mf", mf); dump("lat0", lat); }
         done(0);
         for (int k = 1; k <= 2; k++) {
             if (!loadPart(k, &err)) return false;
-            if (!runNamed(part_[k], {{"x", x.data()}, {"ms", ms.data()}, {"mf", mf.data()}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                          {{"x_out", x2.data()}}, &err)) return false;
+            for (int p = 0; p < NP; p++) {
+                std::vector<float>& xp = p ? xn : x;
+                if (!runNamed(part_[k], {{"x", xp.data()}, {"ms", (p ? msn : ms).data()}, {"mf", (p ? mfn : mf).data()}, {"P", P.data()},
+                                         {"Q", Q.data()}, {"kb", (p ? kbn : kb).data()}},
+                              {{"x_out", x2.data()}}, &err)) return false;
+                std::swap(xp, x2);
+            }
             done(k);
-            std::swap(x, x2);
         }
         if (!loadPart(3, &err)) return false;
-        if (!runNamed(part_[3], {{"x", x.data()}, {"ms", ms.data()}, {"mf", mf.data()}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                      {{"out", out.data()}}, &err)) return false;
+        for (int p = 0; p < NP; p++)
+            if (!runNamed(part_[3], {{"x", (p ? xn : x).data()}, {"ms", (p ? msn : ms).data()}, {"mf", (p ? mfn : mf).data()}, {"P", P.data()},
+                                     {"Q", Q.data()}, {"kb", (p ? kbn : kb).data()}},
+                          {{"out", (p ? outn : out).data()}}, &err)) return false;
         done(3);
         if (call == 0) dump("out0", out);
+        if (guided) samp::mixGuided(out, outn, req.guide.g);
         for (int j = 0; j < Li; j++)
             for (int c = 0; c < C; c++) v[(size_t)c * Li + j] = out[(size_t)j * C + c];
         return true;

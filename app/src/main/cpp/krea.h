@@ -18,6 +18,7 @@ struct KreaRequest {
     uint64_t seed = 0;
     int width = 768, height = 768;
     samp::Choice sampling;         // sampler and noise levels (default: Euler along sigmas.txt)
+    samp::Guide guide;             // guidance above 1: a second pass per step with guide.ids, the negative prompt
 };
 
 struct KreaResult {
@@ -33,7 +34,7 @@ public:
     void release();
 
 private:
-    bool runText(const KreaRequest& req, std::vector<float>* txt, std::vector<float>* kbText, std::string* err);
+    bool runText(const std::vector<int32_t>& ids, std::vector<float>* txt, std::vector<float>* kbText, std::string* err);
     std::string dir_;
     std::vector<float> sig_;
     const int8_t* table_ = nullptr;

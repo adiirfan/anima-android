@@ -125,6 +125,9 @@ bool Ideogram::bindGraph(QnnCtx& c, QnnCtx::Graph& g, int block, std::string* er
             std::string key = names[i];
             if (block >= 0 && io == 0 && key == "x") key = "s" + std::to_string(block % 2);
             if (block >= 0 && io == 1 && key == "x_out") key = "s" + std::to_string((block + 1) % 2);
+            // the negative prompt's pass keeps its own prompt rows, masks, positions and in-between rows
+            if (!pass_.empty() && (key == "txt" || key == "kb" || key == "P" || key == "Q" || key == "v" || key == "s0" || key == "s1"))
+                key += pass_;
             Shm& s = buf(key, bytes[i], err);
             if (!err->empty()) return false;
             if (!c.bind(g, io == 0, i, s, err)) return false;
@@ -165,6 +168,15 @@ bool Ideogram::init(const std::string& dir, const std::string& libDir, std::stri
 
 bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint64_t seed, IdeogramResult* r, std::string* err,
                         const std::function<void(int, int)>& progress) {
+    // the negative prompt's pass buffers: emptied before a drawing (a stopped one may have left them, sized for
+    // another kind of picture) and after the steps, so a guided picture holds no extra memory afterwards
+    auto dropPass = [this] {
+        for (auto it = bufs_.begin(); it != bufs_.end();) {
+            const std::string& k = it->first;
+            if (k == "txtu" || k == "kbu" || k == "Pu" || k == "Qu" || k == "vu" || k == "s0u" || k == "s1u") { g_rpc.free(it->second.p); it = bufs_.erase(it); } else ++it;
+        }
+    };
+    dropPass();
     std::vector<double> sig;
     if (FILE* f = fopen((dir_ + "/sigmas.txt").c_str(), "r")) {
         double v;
@@ -176,7 +188,7 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
     const int STEPS = (int)sig.size() - 1;
     const bool edit = editRgb != nullptr;
     // an edit's prompt ends before "<|im_start|>assistant\n": the reader is causal, so its first rows are the same
-    const int nt = edit ? std::max(n - EDIT_DROP, 1) : n;
+    const int nt = edit ? std::max(n - EDIT_DROP, 1) : n, nt0 = nt;
     if (n < 1 || nt > TS) { *err = "prompt too long (more than 256 words with the template)"; return false; }
     if (progress) progress(0, STEPS);
     const int hh = S / 16, ww = S / 16, N = hh * ww;   // 48 x 48 picture rows
@@ -186,21 +198,32 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
     LOGI("Ideogram: %s, %d prompt rows, %d steps", edit ? "edit" : "new picture", nt, STEPS);
 
     // ---- the prompt rows: the reader's rows normed on the processor (fp32: the last layer's numbers reach
-    // thousands), padded to 256 slots, then the model's prompt rows on the chip (once per picture)
+    // thousands), padded to 256 slots, then the model's prompt rows on the chip (once per picture); with guidance the
+    // negative prompt's too, into its own buffers
+    const bool guided = guide.on();
+    const int NPASS = guided ? 2 : 1;
+    const int nu0 = guided ? (int)(guide.rows.size() / FEAT) : 0;
+    const int nu = edit ? std::max(nu0 - EDIT_DROP, 1) : nu0;
+    if (guided && (nu0 < 1 || nu > TS)) { *err = "negative prompt too long (more than 256 words with the template)"; return false; }
+    LOGI("Ideogram: guidance %.2f, %d pass%s per step", guide.g, NPASS, NPASS == 2 ? "es" : "");
     double t0 = nowMs();
-    {
+    for (int ps = 0; ps < NPASS; ps++) {
+        const float* feats_p = ps ? guide.rows.data() : feats;
+        const int nt_p = ps ? nu : nt;
+        pass_ = ps ? "u" : "";
         Shm& fs = buf("feats", (size_t)TS * FEAT * 2, err);
         if (!err->empty()) return false;
         auto* x = (_Float16*)fs.p;
         memset(x, 0, fs.bytes);
-        for (int row = 0; row < nt; row++) {
-            const float* in = feats + (size_t)row * FEAT;
+        for (int row = 0; row < nt_p; row++) {
+            const float* in = feats_p + (size_t)row * FEAT;
             double ss = 0;
             for (int k = 0; k < FEAT; k++) ss += (double)in[k] * in[k];
             const float inv = (float)(1.0 / std::sqrt(ss / FEAT + 1e-6));
             for (int k = 0; k < FEAT; k++) x[(size_t)row * FEAT + k] = (_Float16)(in[k] * inv * norm_[k]);
         }
-        if (!runFile("txt.bin", "txt", err)) return false;
+        if (!runFile("txt.bin", "txt", err)) { pass_.clear(); return false; }
+        pass_.clear();
         auto it = bufs_.find("feats");   // read; free them
         g_rpc.free(it->second.p); bufs_.erase(it);
     }
@@ -243,8 +266,10 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
     r->msEncode = nowMs() - t0;
 
     // ---- positions and the key bias: prompt slots (j, j, j), the reference grid from the prompt's end, the picture
-    // grid from 65536; the padding slots' keys masked
-    {
+    // grid from 65536; the padding slots' keys masked. Each pass has its own: the reference grid starts at its prompt's end.
+    for (int ps = 0; ps < NPASS; ps++) {
+        const int nt = ps ? nu : nt0;
+        const std::string sx = ps ? "u" : "";
         std::vector<int> pos((size_t)L * 3);
         for (int j = 0; j < TS; j++) pos[j * 3] = pos[j * 3 + 1] = pos[j * 3 + 2] = j;
         for (int y = 0; y < rh && edit; y++)
@@ -257,9 +282,9 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
                 const size_t q = (size_t)(TS + NR + y * ww + x) * 3;
                 pos[q] = IMG_OFFSET; pos[q + 1] = IMG_OFFSET + y; pos[q + 2] = IMG_OFFSET + x;
             }
-        Shm& P = buf("P", (size_t)L * HD * 2, err);
-        Shm& Q = buf("Q", (size_t)L * HD * 2, err);
-        Shm& kb = buf("kb", (size_t)L * 2, err);
+        Shm& P = buf("P" + sx, (size_t)L * HD * 2, err);
+        Shm& Q = buf("Q" + sx, (size_t)L * HD * 2, err);
+        Shm& kb = buf("kb" + sx, (size_t)L * 2, err);
         if (!err->empty()) return false;
         rope(pos, (_Float16*)P.p, (_Float16*)Q.p);
         auto* k = (_Float16*)kb.p;
@@ -330,7 +355,11 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
             if (next < NB) start(next++);
             QnnCtx::Graph* g = ctxs[k]->graph(gname + std::to_string(k));
             if (!g) { *err = paths[k] + " has no graph " + gname + std::to_string(k); ok = false; break; }
-            if (!bindGraph(*ctxs[k], *g, k, err) || !fillLora(*g, k, err) || !ctxs[k]->exec(*g, err)) ok = false;
+            for (int ps = 0; ps < NPASS && ok; ps++) {   // both passes through this block before the next one loads
+                pass_ = ps ? "u" : "";
+                if (!bindGraph(*ctxs[k], *g, k, err) || !fillLora(*g, k, err) || !ctxs[k]->exec(*g, err)) ok = false;
+            }
+            pass_.clear();
             if (ok && call == 0 && k == 0) {
                 const Shm& s = bufs_["s1"];
                 std::vector<float> x(s.bytes / 2);
@@ -342,7 +371,8 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
         for (int k = 0; k < NB; k++) if (loads[k].valid()) loads[k].wait();
         if (!ok) return false;
         const auto* v = (const _Float16*)bufs_["v"].p;
-        for (size_t k = 0; k < out.size(); k++) out[k] = (float)v[k];
+        if (guided) samp::mixGuided(v, (const _Float16*)bufs_["vu"].p, guide.g, out);
+        else for (size_t k = 0; k < out.size(); k++) out[k] = (float)v[k];
         if (call == 0) dump("v0", out.data(), out.size());
         LOGI("model run %d done (sigma %.4f)", call + 1, sd);
         return true;
@@ -356,6 +386,7 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
     }
     dump("z", z.data(), z.size());
     r->msSteps = nowMs() - t0;
+    dropPass();
 
     // ---- decode (tiny decoder, 768x768): the model's format back to Flux.2's latent
     t0 = nowMs();

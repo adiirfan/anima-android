@@ -155,18 +155,18 @@ const float* KreaPipeline::modsAt(double sigma, std::vector<float>* buf, std::st
 
 void KreaPipeline::release() { dec_.release(); }
 
-bool KreaPipeline::runText(const KreaRequest& req, std::vector<float>* txt, std::vector<float>* kbText, std::string* err) {
-    const int n = (int)req.ids.size();
+bool KreaPipeline::runText(const std::vector<int32_t>& ids, std::vector<float>* txt, std::vector<float>* kbText, std::string* err) {
+    const int n = (int)ids.size();
     if (n <= DROP || n > T || n - DROP > TS) { *err = "prompt too long (" + std::to_string(n) + " > " + std::to_string(T) + " pieces)"; return false; }
     std::vector<float> x((size_t)T * QH), P, Q;
     for (int r = 0; r < T; r++) {
-        int32_t id = r < n ? req.ids[r] : PAD;
+        int32_t id = r < n ? ids[r] : PAD;
         if (id < 0 || (size_t)id >= ROWS) { *err = "bad Qwen id"; return false; }
         const int8_t* row = table_ + (size_t)id * QH;
         for (int k = 0; k < QH; k++) x[(size_t)r * QH + k] = row[k] * scale_[id];
     }
     ropeText(&P, &Q);
-    { std::vector<float> idf(req.ids.begin(), req.ids.end()); dump("ids", idf); }
+    { std::vector<float> idf(ids.begin(), ids.end()); dump("ids", idf); }
     const int kept = n - DROP;
     std::vector<float> taps((size_t)TS * NTAP * QH, 0.f), t[4];
     for (int k = 0; k < 3; k++) {
@@ -207,8 +207,12 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
     const std::string gkey = first.substr(0, first.size() - 2);
 
     double t0 = nowMs();
-    std::vector<float> txt, kbT;
-    if (!runText(req, &txt, &kbT, &err)) return res;
+    std::vector<float> txt, kbT, ntxt, nkbT;   // the prompt's rows, and with guidance the negative prompt's
+    const bool guided = req.guide.on();
+    const int NP = guided ? 2 : 1;
+    if (!runText(req.ids, &txt, &kbT, &err)) return res;
+    if (guided && !runText(req.guide.ids, &ntxt, &nkbT, &err)) return res;
+    LOGI("Krea: guidance %.2f, %d pass%s per step", req.guide.g, NP, NP == 2 ? "es" : "");
     double t1 = nowMs();
     res.msText = t1 - t0;
 
@@ -216,6 +220,8 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
     ropeDraw(hp, wp, &P, &Q);
     std::copy(kbT.begin(), kbT.end(), kb.begin());
     std::vector<float> lat((size_t)16 * lh * lw), img((size_t)Ni * 64), x((size_t)L * D), x2((size_t)L * D), v((size_t)Ni * 64);
+    std::vector<float> kbn, xn, vn;   // the negative pass's own rows
+    if (guided) { kbn.assign(L, 0.f); std::copy(nkbT.begin(), nkbT.end(), kbn.begin()); xn.resize(x.size()); vn.resize(v.size()); }
     std::mt19937_64 rng(req.seed);
     std::normal_distribution<float> nd(0.f, 1.f);
     for (auto& e : lat) e = nd(rng);                 // sigma starts at 1: the latent is the noise itself
@@ -257,22 +263,27 @@ KreaResult KreaPipeline::generate(const KreaRequest& req, const std::function<vo
             if (i + 1 < NB) start(i + 1);
             const float* m = mods + (size_t)i * 6 * D;
             const float* mf = mods + (size_t)NB * 6 * D;
-            bool ran;
-            if (i == 0)
-                ran = runNamed(*blk[i], {{"img", img.data()}, {"txt", txt.data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                               {{"x_out", x.data()}}, &err);
-            else if (i < NB - 1)
-                ran = runNamed(*blk[i], {{"x", x.data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}},
-                               {{"x_out", x2.data()}}, &err);
-            else
-                ran = runNamed(*blk[i], {{"x", x.data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kb.data()}, {"mf", mf}},
-                               {{"v", v.data()}}, &err);
+            bool ran = true;
+            for (int p = 0; p < NP && ran; p++) {   // both passes through this block before the next one loads
+                std::vector<float>& xp = p ? xn : x;
+                float* kp = (p ? kbn : kb).data();
+                if (i == 0)
+                    ran = runNamed(*blk[i], {{"img", img.data()}, {"txt", (p ? ntxt : txt).data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kp}},
+                                   {{"x_out", xp.data()}}, &err);
+                else if (i < NB - 1) {
+                    ran = runNamed(*blk[i], {{"x", xp.data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kp}},
+                                   {{"x_out", x2.data()}}, &err);
+                    xp.swap(x2);
+                } else
+                    ran = runNamed(*blk[i], {{"x", xp.data()}, {"m", m}, {"P", P.data()}, {"Q", Q.data()}, {"kb", kp}, {"mf", mf}},
+                                   {{"v", (p ? vn : v).data()}}, &err);
+            }
             if (!ran) { for (auto& l : load) if (l.valid()) l.wait(); return false; }
-            if (i > 0 && i < NB - 1) x.swap(x2);
             if (call == 0 && i == 0) dump("x0", x);
             blk[i].reset();
         }
         if (call == 0) dump("v0", v);
+        if (guided) samp::mixGuided(v, vn, req.guide.g);
         for (int j = 0; j < Ni; j++)
             for (int f = 0; f < 64; f++) out[patchIdx(j, f)] = v[(size_t)j * 64 + f];
         return true;

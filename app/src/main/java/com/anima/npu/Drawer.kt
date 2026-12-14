@@ -62,6 +62,11 @@ object Drawer {
         if (plan.sigmas != null && DrawSettings.fixedSteps(ctx, j.model))
             error("This Krea download only has its own 8 steps: update Krea on the models page to change steps or the schedule")
         val ai = { Engine.setSampling(plan.sampler, plan.sigmas, plan.erFirst) }   // just before an AI-chip drawing
+        // the job's guidance for a model that reads its negative prompt as token ids, just before its drawing
+        val guide = { job: Job, tokens: (String) -> IntArray ->
+            val g = resolvedGuidance(job.model, job.guidance)
+            Engine.setGuidance(g, if (g > 1f) tokens(job.negative.trim()) else null, null, null)
+        }
         val p = Progress { i, n -> progress(i, n) }
         val t0 = System.currentTimeMillis()
         if (j.model == "upscale") {   // the source picture 4x bigger, saved as a new picture
@@ -82,7 +87,9 @@ object Drawer {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 GpuEngine.wanGenerate(ctx, rows, e, j.seed, plan, p, loras)
             } else {
-                ai(); npuModelLoras(ctx, "wan", loras)
+                val g = resolvedGuidance(j.model, j.guidance)
+                val neg = if (g > 1f) WanReader.read(ctx, ModelStore.WAN.modelDir(ctx), j.negative.trim()) else null
+                ai(); npuModelLoras(ctx, "wan", loras); Engine.setGuidance(g, null, neg, null)
                 val all = Engine.wanGenerate(rows, rgb, j.seed, p) ?: error(Engine.lastError())
                 List(all.size / (w * h)) { f -> all.copyOfRange(f * w * h, (f + 1) * w * h) }
             }
@@ -107,7 +114,9 @@ object Drawer {
             "ideogram" -> {   // AI chip only; a picture to edit is optional
                 val e = src?.let { guidePixels(it, w, h) }
                 val feats = IdeogramReader.read(ctx, ModelStore.IDEOGRAM, j.prompt, aiChip = Chip.supported)
-                ai(); npuModelLoras(ctx, "ideogram", loras)
+                val g = resolvedGuidance(j.model, j.guidance)
+                val neg = if (g > 1f) IdeogramReader.readNegative(ctx, ModelStore.IDEOGRAM, j.negative, aiChip = Chip.supported) else null
+                ai(); npuModelLoras(ctx, "ideogram", loras); Engine.setGuidance(g, null, neg, null)
                 Engine.ideogramGenerate(feats, e, j.seed, p)
                     ?.also { android.util.Log.i("anima", "ideogram times: " + Engine.ideogramTimes().joinToString { "%.0f".format(it) }) }
                     // an edit: what it did not mean to change comes back from the original (Ideogram's snapback)
@@ -118,7 +127,7 @@ object Drawer {
                 if (GpuEngine.useForFibo(ctx)) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     GpuEngine.fiboGenerate(ctx, j.prompt, j.seed, e, plan, p, loras)
-                } else { ai(); npuModelLoras(ctx, "fibo", loras); Engine.fiboGenerate(QwenImageTokens.encodeFibo(j.prompt), j.seed, e, p) }
+                } else { ai(); npuModelLoras(ctx, "fibo", loras); guide(j) { QwenImageTokens.encodeFibo(it) }; Engine.fiboGenerate(QwenImageTokens.encodeFibo(j.prompt), j.seed, e, p) }
             }
             "qwen" -> if (GpuEngine.useForQwen(ctx)) {
                 if (src != null) error("Editing with Qwen-Image needs the AI-chip version: the graphics-chip version only draws from text")
@@ -130,20 +139,21 @@ object Drawer {
                 ai()
                 val qd = ModelStore.QWEN.modelDir(ctx)
                 npuModelLoras(ctx, "qwen", loras, if (j.qwenDrawing == "noctq") File(qd, NOCTQ_DIR) else qd)
+                if (e == null) guide(j) { QwenImageTokens.encode(it, false) }   // no guidance for edits: see guidanceSpec
                 Engine.qwenGenerate(QwenImageTokens.encode(j.prompt, e != null), j.seed, w, h, e, p)
             }
             "klein" -> if (GpuEngine.useForKlein(ctx)) {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 KleinTokens.init(GpuEngine.kleinDir(ctx))   // the graphics download carries its own word list
                 GpuEngine.kleinGenerate(ctx, KleinTokens.encode(j.prompt), j.seed, plan, w, h, src?.let { guidePixels(it, w, h) }, p, loras)
-            } else { ai(); npuModelLoras(ctx, "klein", loras); Engine.kleinGenerate(KleinTokens.encode(j.prompt), j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) }, p) }
+            } else { ai(); npuModelLoras(ctx, "klein", loras); guide(j) { KleinTokens.encode(it) }; Engine.kleinGenerate(KleinTokens.encode(j.prompt), j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) }, p) }
             "krea" -> {
                 if (src != null) error("Krea only draws from text: clear the picture to edit")
                 if (GpuEngine.useForKrea(ctx)) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     KreaTokens.init(GpuEngine.kreaDir(ctx))   // the graphics download carries its own word list
                     GpuEngine.kreaGenerate(ctx, KreaTokens.encode(j.prompt), j.seed, w, h, plan, p, loras)
-                } else { ai(); npuModelLoras(ctx, "krea", loras); Engine.kreaGenerate(KreaTokens.encode(j.prompt), j.seed, w, h, p) }
+                } else { ai(); npuModelLoras(ctx, "krea", loras); guide(j) { KreaTokens.encode(it) }; Engine.kreaGenerate(KreaTokens.encode(j.prompt), j.seed, w, h, p) }
             }
             else -> if (GpuEngine.useForAnima(ctx)) {
                 if (src != null) error("Guide pictures need Anima on the AI chip")
@@ -169,6 +179,8 @@ object Drawer {
                 if (slots == null) npuSlotsCache = null
                 if (slots != null) android.util.Log.i("anima", "LoRA slots ready in ${System.currentTimeMillis() - tPack} ms")
                 Engine.setLoras(slots)?.let { error(it) }
+                val g = resolvedGuidance(j.model, j.guidance)
+                if (g > 1f) Tokens.encode(j.negative.trim()).let { n -> Engine.setGuidance(g, n.qwen, n.t5Weights, n.t5) }
                 Engine.generate(t.qwen, t.t5, t.t5Weights, j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) },
                     j.guideStrength, j.guideEnd, null, p)
                     .also { Engine.lastTimes().let { t -> android.util.Log.i("anima", "times: " + t.joinToString { "%.0f".format(it) }) } }

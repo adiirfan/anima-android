@@ -29,6 +29,7 @@ struct QimgResult {
 class QwenImage {
 public:
     samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: Euler along schedule())
+    samp::Guide guide;       // for the next generate(): above 1 a second pass per step with guide.ids (the negative prompt)
     ~QwenImage();
     // drawDir: another folder holding the drawing model's files (sp<k>.bin), e.g. a fine-tune of the same shape;
     // empty or without sp0.bin = dir. The readers, word tables and decoder always come from dir.
@@ -47,7 +48,7 @@ private:
     static constexpr int T = 128, D = 4096, HD = 128, C = 64;
     static constexpr int TE = 704, NV = 576, VP = 2304;   // edit reader rows, the picture's reader rows, its patches
     Shm& buf(const std::string& key, size_t bytes, std::string* err);
-    bool bindAll(QnnCtx& c, std::string* err);
+    bool bindAll(QnnCtx& c, std::string* err, const std::string& prefix = "");
     bool loadReader(std::string* err);
     bool anchorGroup(std::string* err);
     uint64_t groupSpill_ = 0;                    // shared working area of the context group (0: none)
@@ -55,7 +56,7 @@ private:
     bool loadDrawing(std::string* err);
     void freeReader();
     bool pipeline(const std::vector<std::string>& paths, int ahead, const std::function<bool(QnnCtx&, std::string*)>& run,
-                  double* waitMs, std::string* err);
+                  double* waitMs, std::string* err, const std::string& prefix = "");
     int ahead_ = 1;                              // files loading ahead (QIMG_AHEAD; 2 measured slower: the loads share the neural unit)
     std::vector<std::pair<QnnCtx*, QnnCtx::Graph*>> graphsFor(const std::string& kind);
 

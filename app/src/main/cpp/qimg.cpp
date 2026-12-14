@@ -94,7 +94,7 @@ Shm& QwenImage::buf(const std::string& key, size_t bytes, std::string* err) {
     return bufs_[key] = s;
 }
 
-bool QwenImage::bindAll(QnnCtx& c, std::string* err) {
+bool QwenImage::bindAll(QnnCtx& c, std::string* err, const std::string& prefix) {
     bool dec = &c == &dec_;
     for (auto& g : c.graphs()) {
         if (want_ && !want_(g.name)) continue;
@@ -111,6 +111,9 @@ bool QwenImage::bindAll(QnnCtx& c, std::string* err) {
                     continue;
                 }
                 std::string key = (dec ? "dec_" : "") + names[i];
+                // the negative prompt's pass ("u_") has its own buffers, except the picture being drawn, the time and
+                // the edit picture's latent
+                if (!dec && !prefix.empty() && names[i] != "lat" && names[i] != "ts" && names[i] != "rlat") key = prefix + names[i];
                 Shm& s = buf(key, bytes[i], err);
                 if (!err->empty()) return false;
                 if (!c.bind(g, io == 0, i, s, err)) return false;
@@ -123,7 +126,8 @@ bool QwenImage::bindAll(QnnCtx& c, std::string* err) {
 // Runs a list of files in order while the next ones load on helper threads (up to `ahead` loading at once):
 // loading was most of the reader's and prompt pass's time and a third of the steps'.
 bool QwenImage::pipeline(const std::vector<std::string>& paths, int ahead,
-                         const std::function<bool(QnnCtx&, std::string*)>& run, double* waitMs, std::string* err) {
+                         const std::function<bool(QnnCtx&, std::string*)>& run, double* waitMs, std::string* err,
+                         const std::string& prefix) {
     const int n = (int)paths.size();
     std::vector<std::unique_ptr<QnnCtx>> ctxs(n);
     std::vector<std::future<bool>> loads(n);
@@ -134,7 +138,7 @@ bool QwenImage::pipeline(const std::vector<std::string>& paths, int ahead,
             // in the group anchored on dec.bin: one shared working area instead of each file reserving its own
             if (!ctxs[k]->load(paths[k], &errs[k], groupSpill_, groupSpill_ ? dec_.context() : nullptr, want_)) return false;
             std::lock_guard<std::mutex> lk(bufMutex_);
-            return bindAll(*ctxs[k], &errs[k]);
+            return bindAll(*ctxs[k], &errs[k], prefix);
         });
     };
     int next = 0;
@@ -289,6 +293,15 @@ bool QwenImage::init(const std::string& dir, const std::string& libDir, std::str
 
 bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, int H, QimgResult* r, std::string* err,
                          const uint8_t* editRgb, const std::function<void(int, int)>& progress) {
+    // the negative prompt's pass buffers: emptied before a drawing (a stopped one may have left them, sized for
+    // another kind of picture) and after the steps, so a guided picture holds no extra memory afterwards
+    auto dropPass = [this] {
+        for (auto it = bufs_.begin(); it != bufs_.end();) {
+            const std::string& k = it->first;
+            if (k.rfind("u_", 0) == 0) { g_rpc.free(it->second.p); it = bufs_.erase(it); } else ++it;
+        }
+    };
+    dropPass();
     if (progress) progress(0, sampling.sig.empty() ? (int)schedule(draw_, 256).size() : (int)sampling.sig.size());
     const bool edit = editRgb != nullptr;
     const int TR = edit ? TE : T;                // reader rows
@@ -353,106 +366,127 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
         r->msVision = nowMs() - t0;
     }
 
-    // ---- prompt reader
+    // ---- prompt reader: [pids] -> the drawing model's prompt rows in pf + "ctx"; run again for the negative prompt
     t0 = nowMs();
-    const char* rsel = getenv("QIMG_READER");
-    // the 2B when it is the reader installed (Small download), or when asked for with QIMG_READER=2b
-    const bool small = !edit && stable_ && access((dir_ + "/proj.bin").c_str(), R_OK) == 0 &&
-                       access((dir_ + "/s1.bin").c_str(), R_OK) == 0 && (!table_ || (rsel && std::string(rsel) == "2b"));
-    const std::string rn = small ? "s" : edit ? "re" : "r";   // tensor names: rx<k>/rp/rq/rmask, rex<k>/... + rds<i>, or sx0/sp/sq/smask
-    if (small) {
-        // the 2B: s0.bin (layers 0-13), s1.bin (14-27), proj.bin (the translator to the 8B's features "ctxall")
-        buf("sx0", (size_t)T * DS * 2, err); buf("sp", T * HD * 2, err); buf("sq", T * HD * 2, err); buf("smask", T * T * 2, err);
-        if (!err->empty()) return false;
-        auto* x = (_Float16*)bufs_["sx0"].p;
-        for (int r = 0; r < T; r++) {
-            int id = r < n ? ids[r] : 151643;
-            const int8_t* q = stable_ + (size_t)id * DS;
-            float s = sscale_[id];
-            for (int k = 0; k < DS; k++) x[(size_t)r * DS + k] = (_Float16)(q[k] * s);
-        }
-        auto* P = (_Float16*)bufs_["sp"].p; auto* Q = (_Float16*)bufs_["sq"].p;
-        for (int p = 0; p < T; p++)
-            for (int i = 0; i < 64; i++) {
-                double a = p * std::pow(5e6, -2.0 * i / 128);
-                P[p * 128 + i] = P[p * 128 + 64 + i] = (_Float16)std::cos(a);
-                Q[p * 128 + i] = Q[p * 128 + 64 + i] = (_Float16)std::sin(a);
-            }
-        auto* M = (_Float16*)bufs_["smask"].p;
-        for (int i = 0; i < T; i++)
-            for (int j = 0; j < T; j++) M[i * T + j] = (j <= i && (j < n || j == i)) ? (_Float16)0.f : NEG;
-        std::vector<std::string> ps = {dir_ + "/s0.bin", dir_ + "/s1.bin", dir_ + "/proj.bin"};
-        if (!pipeline(ps, ahead_, [](QnnCtx& c, std::string* e) { return c.exec(c.graphs()[0], e); }, nullptr, err)) return false;
-    } else {
-        // the reader's inputs exist before its first piece is loaded (the pieces bind to them by name)
-        buf(rn + "x0", (size_t)TR * D * 2, err); buf(rn + "p", (size_t)TR * HD * 2, err); buf(rn + "q", (size_t)TR * HD * 2, err);
-        buf(rn + "mask", (size_t)TR * TR * 2, err);
-        if (edit) for (int i = 0; i < 3; i++) buf("rds" + std::to_string(i), (size_t)TR * D * 2, err);
-        if (!err->empty()) return false;
-        auto* x = (_Float16*)bufs_[rn + "x0"].p;
-        for (int r = 0; r < TR; r++) {
-            if (edit && r >= img && r < img + NV) {
-                memcpy(x + (size_t)r * D, (const _Float16*)bufs_["vm"].p + (size_t)(r - img) * D, D * 2);
-                continue;
-            }
-            int id = r < n ? ids[r] : 151643;
-            const int8_t* q = table_ + (size_t)id * D;
-            float s = scale_[id];
-            for (int k = 0; k < D; k++) x[(size_t)r * D + k] = (_Float16)(q[k] * s);
-        }
-        if (edit)
-            for (int i = 0; i < 3; i++) {
-                auto* d = (_Float16*)bufs_["rds" + std::to_string(i)].p;
-                memset(d, 0, (size_t)TR * D * 2);
-                memcpy(d + (size_t)img * D, bufs_["vd" + std::to_string(i)].p, (size_t)NV * D * 2);
-            }
-        // positions: text counts up; with a picture its rows sit at (img, img + y, img + x) on a 24x24 grid, the text
-        // after it continues at img + 24, and the angle pairs alternate axes (Qwen3-VL's interleaved layout)
-        auto* P = (_Float16*)bufs_[rn + "p"].p; auto* Q = (_Float16*)bufs_[rn + "q"].p;
-        for (int p = 0; p < TR; p++) {
-            double pos[3] = {(double)p, (double)p, (double)p};
-            if (edit && p >= img && p < img + NV) {
-                pos[0] = img; pos[1] = img + (p - img) / 24; pos[2] = img + (p - img) % 24;
-            } else if (edit && p >= img + NV) {
-                pos[0] = pos[1] = pos[2] = img + 24 + (p - img - NV);
-            }
-            for (int i = 0; i < 64; i++) {
-                int axis = i < 60 ? i % 3 : 0;
-                double a = pos[axis] * std::pow(5e6, -2.0 * i / 128);
-                P[p * 128 + i] = P[p * 128 + 64 + i] = (_Float16)std::cos(a);
-                Q[p * 128 + i] = Q[p * 128 + 64 + i] = (_Float16)std::sin(a);
-            }
-        }
-        auto* M = (_Float16*)bufs_[rn + "mask"].p;
-        for (int i = 0; i < TR; i++)
-            for (int j = 0; j < TR; j++) M[(size_t)i * TR + j] = (j <= i && (j < n || j == i)) ? (_Float16)0.f : NEG;
-        // pieces of ~1.7 GB, each run then released while the next loads
-        std::vector<std::string> ps;
-        for (int k = 0; k < 4; k++) ps.push_back(dir_ + "/r" + std::to_string(k) + ".bin");
-        const std::string gname = edit ? "t704" : "t128";
-        auto run = [&gname](QnnCtx& c, std::string* e) {
-            QnnCtx::Graph* g = c.graphs().size() == 1 ? &c.graphs()[0] : c.graph(gname);
-            if (!g) { *e = "reader graph " + gname + " missing"; return false; }
-            return c.exec(*g, e);
-        };
-        if (!pipeline(ps, ahead_, run, nullptr, err)) return false;
-    }
-    // prompt rows the drawing model sees: the user turn on, without the picture's rows; the picture goes in at `slot`
-    const int nc = n - s0 - (edit ? NV : 0), slot = edit ? img - s0 : 0;
-    if (nc > T) { *err = "prompt longer than 128 words"; return false; }
-    {
-        auto* out = (const _Float16*)bufs_[small ? "ctxall" : rn + "x4"].p;
-        Shm& ctx = buf("ctx", (size_t)T * D * 2, err);
-        if (!err->empty()) return false;
-        auto* c = (_Float16*)ctx.p;
-        memset(c, 0, (size_t)T * D * 2);
+    auto readPrompt = [&](const std::vector<int32_t>& pids, const std::string& pf, int* ncOut, int* slotOut) -> bool {
+        const std::vector<int32_t>& ids = pids;
+        const int n = (int)ids.size();
+        if (n > TR) { *err = edit ? "edit prompt longer than 704 words" : "prompt longer than 128 words"; return false; }
+        int s0 = -1, seen = 0;
+        for (int i = 0; i < n && s0 < 0; i++) if (ids[i] == 151644 && ++seen == 2) s0 = i;
+        if (s0 < 0) { *err = "prompt is not in the chat template"; return false; }
+        int img = -1;
         if (edit) {
-            memcpy(c, out + (size_t)s0 * D, (size_t)slot * D * 2);
-            memcpy(c + (size_t)slot * D, out + (size_t)(img + NV) * D, (size_t)(nc - slot) * D * 2);
-        } else {
-            memcpy(c, out + (size_t)s0 * D, (size_t)nc * D * 2);
+            for (int i = 0; i < n && img < 0; i++) if (ids[i] == 151655) img = i;
+            if (img < s0 || img + NV > n || ids[img + NV - 1] != 151655) { *err = "edit prompt needs 576 <|image_pad|> words"; return false; }
         }
-    }
+        const char* rsel = getenv("QIMG_READER");
+        // the 2B when it is the reader installed (Small download), or when asked for with QIMG_READER=2b
+        const bool small = !edit && stable_ && access((dir_ + "/proj.bin").c_str(), R_OK) == 0 &&
+                           access((dir_ + "/s1.bin").c_str(), R_OK) == 0 && (!table_ || (rsel && std::string(rsel) == "2b"));
+        const std::string rn = small ? "s" : edit ? "re" : "r";   // tensor names: rx<k>/rp/rq/rmask, rex<k>/... + rds<i>, or sx0/sp/sq/smask
+        if (small) {
+            // the 2B: s0.bin (layers 0-13), s1.bin (14-27), proj.bin (the translator to the 8B's features "ctxall")
+            buf("sx0", (size_t)T * DS * 2, err); buf("sp", T * HD * 2, err); buf("sq", T * HD * 2, err); buf("smask", T * T * 2, err);
+            if (!err->empty()) return false;
+            auto* x = (_Float16*)bufs_["sx0"].p;
+            for (int r = 0; r < T; r++) {
+                int id = r < n ? ids[r] : 151643;
+                const int8_t* q = stable_ + (size_t)id * DS;
+                float s = sscale_[id];
+                for (int k = 0; k < DS; k++) x[(size_t)r * DS + k] = (_Float16)(q[k] * s);
+            }
+            auto* P = (_Float16*)bufs_["sp"].p; auto* Q = (_Float16*)bufs_["sq"].p;
+            for (int p = 0; p < T; p++)
+                for (int i = 0; i < 64; i++) {
+                    double a = p * std::pow(5e6, -2.0 * i / 128);
+                    P[p * 128 + i] = P[p * 128 + 64 + i] = (_Float16)std::cos(a);
+                    Q[p * 128 + i] = Q[p * 128 + 64 + i] = (_Float16)std::sin(a);
+                }
+            auto* M = (_Float16*)bufs_["smask"].p;
+            for (int i = 0; i < T; i++)
+                for (int j = 0; j < T; j++) M[i * T + j] = (j <= i && (j < n || j == i)) ? (_Float16)0.f : NEG;
+            std::vector<std::string> ps = {dir_ + "/s0.bin", dir_ + "/s1.bin", dir_ + "/proj.bin"};
+            if (!pipeline(ps, ahead_, [](QnnCtx& c, std::string* e) { return c.exec(c.graphs()[0], e); }, nullptr, err)) return false;
+        } else {
+            // the reader's inputs exist before its first piece is loaded (the pieces bind to them by name)
+            buf(rn + "x0", (size_t)TR * D * 2, err); buf(rn + "p", (size_t)TR * HD * 2, err); buf(rn + "q", (size_t)TR * HD * 2, err);
+            buf(rn + "mask", (size_t)TR * TR * 2, err);
+            if (edit) for (int i = 0; i < 3; i++) buf("rds" + std::to_string(i), (size_t)TR * D * 2, err);
+            if (!err->empty()) return false;
+            auto* x = (_Float16*)bufs_[rn + "x0"].p;
+            for (int r = 0; r < TR; r++) {
+                if (edit && r >= img && r < img + NV) {
+                    memcpy(x + (size_t)r * D, (const _Float16*)bufs_["vm"].p + (size_t)(r - img) * D, D * 2);
+                    continue;
+                }
+                int id = r < n ? ids[r] : 151643;
+                const int8_t* q = table_ + (size_t)id * D;
+                float s = scale_[id];
+                for (int k = 0; k < D; k++) x[(size_t)r * D + k] = (_Float16)(q[k] * s);
+            }
+            if (edit)
+                for (int i = 0; i < 3; i++) {
+                    auto* d = (_Float16*)bufs_["rds" + std::to_string(i)].p;
+                    memset(d, 0, (size_t)TR * D * 2);
+                    memcpy(d + (size_t)img * D, bufs_["vd" + std::to_string(i)].p, (size_t)NV * D * 2);
+                }
+            // positions: text counts up; with a picture its rows sit at (img, img + y, img + x) on a 24x24 grid, the text
+            // after it continues at img + 24, and the angle pairs alternate axes (Qwen3-VL's interleaved layout)
+            auto* P = (_Float16*)bufs_[rn + "p"].p; auto* Q = (_Float16*)bufs_[rn + "q"].p;
+            for (int p = 0; p < TR; p++) {
+                double pos[3] = {(double)p, (double)p, (double)p};
+                if (edit && p >= img && p < img + NV) {
+                    pos[0] = img; pos[1] = img + (p - img) / 24; pos[2] = img + (p - img) % 24;
+                } else if (edit && p >= img + NV) {
+                    pos[0] = pos[1] = pos[2] = img + 24 + (p - img - NV);
+                }
+                for (int i = 0; i < 64; i++) {
+                    int axis = i < 60 ? i % 3 : 0;
+                    double a = pos[axis] * std::pow(5e6, -2.0 * i / 128);
+                    P[p * 128 + i] = P[p * 128 + 64 + i] = (_Float16)std::cos(a);
+                    Q[p * 128 + i] = Q[p * 128 + 64 + i] = (_Float16)std::sin(a);
+                }
+            }
+            auto* M = (_Float16*)bufs_[rn + "mask"].p;
+            for (int i = 0; i < TR; i++)
+                for (int j = 0; j < TR; j++) M[(size_t)i * TR + j] = (j <= i && (j < n || j == i)) ? (_Float16)0.f : NEG;
+            // pieces of ~1.7 GB, each run then released while the next loads
+            std::vector<std::string> ps;
+            for (int k = 0; k < 4; k++) ps.push_back(dir_ + "/r" + std::to_string(k) + ".bin");
+            const std::string gname = edit ? "t704" : "t128";
+            auto run = [&gname](QnnCtx& c, std::string* e) {
+                QnnCtx::Graph* g = c.graphs().size() == 1 ? &c.graphs()[0] : c.graph(gname);
+                if (!g) { *e = "reader graph " + gname + " missing"; return false; }
+                return c.exec(*g, e);
+            };
+            if (!pipeline(ps, ahead_, run, nullptr, err)) return false;
+        }
+        // prompt rows the drawing model sees: the user turn on, without the picture's rows; the picture goes in at `slot`
+        const int nc = n - s0 - (edit ? NV : 0), slot = edit ? img - s0 : 0;
+        if (nc > T) { *err = "prompt longer than 128 words"; return false; }
+        *ncOut = nc; *slotOut = slot;
+        {
+            auto* out = (const _Float16*)bufs_[small ? "ctxall" : rn + "x4"].p;
+            Shm& ctx = buf(pf + "ctx", (size_t)T * D * 2, err);
+            if (!err->empty()) return false;
+            auto* c = (_Float16*)ctx.p;
+            memset(c, 0, (size_t)T * D * 2);
+            if (edit) {
+                memcpy(c, out + (size_t)s0 * D, (size_t)slot * D * 2);
+                memcpy(c + (size_t)slot * D, out + (size_t)(img + NV) * D, (size_t)(nc - slot) * D * 2);
+            } else {
+                memcpy(c, out + (size_t)s0 * D, (size_t)nc * D * 2);
+            }
+        }
+        return true;
+    };
+    const bool guided = guide.on();
+    const int NPASS = guided ? 2 : 1;
+    int nc = 0, slot = 0, ncu = 0, slotu = 0;
+    if (!readPrompt(ids, "", &nc, &slot)) return false;
+    if (guided && !readPrompt(guide.ids, "u_", &ncu, &slotu)) return false;
+    LOGI("Qwen-Image: guidance %.2f, %d pass%s per step", guide.g, NPASS, NPASS == 2 ? "es" : "");
     freeReader();
     dumpRaw("ctx", bufs_["ctx"].p, bufs_["ctx"].bytes);
     r->msReader = nowMs() - t0;
@@ -462,6 +496,7 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
     split_ = access((draw_ + "/spack0.bin").c_str(), R_OK) == 0 || access((draw_ + "/sp0.bin").c_str(), R_OK) == 0;
     swap_ = access((draw_ + "/sp0.bin").c_str(), R_OK) == 0;   // small per-step files, loaded in turn every step
     if (edit && !swap_) { *err = "editing needs the sp<k>.bin drawing files"; return false; }
+    if (guided && !swap_) { *err = "guidance needs the sp<k>.bin drawing files: update Qwen-Image on the models page"; return false; }
     // edit: the picture's rows go through every block once with the prompt (t = 0) and their keys/values join the
     // prompt's; the picture sits at axis-0 position `slot` and takes max(h, w) positions
     const int RN = edit ? N : 0, shift = edit ? std::max(h, w) : 0;
@@ -470,34 +505,37 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
     if (!split_ && !loadDrawing(err)) return false;
     r->msLoad = nowMs() - t1;
     double t2 = nowMs();
-    {
-        buf("pt", T * HD * 2, err); buf("qt", T * HD * 2, err); buf("tmask", T * T * 2, err);
+    // the prompt pass, once per prompt: the negative prompt's into its own buffers (pf "u_")
+    for (int pass = 0; pass < NPASS; pass++) {
+        const std::string pf = pass ? "u_" : "";
+        const int nc_ = pass ? ncu : nc, slot_ = pass ? slotu : slot;
+        buf(pf + "pt", T * HD * 2, err); buf(pf + "qt", T * HD * 2, err); buf(pf + "tmask", T * T * 2, err);
         if (!err->empty()) return false;
         std::vector<float> ids3(T * 3);
         for (int p = 0; p < T; p++) ids3[p * 3] = ids3[p * 3 + 1] = ids3[p * 3 + 2] = (float)p;
-        drawRope(ids3.data(), T, (_Float16*)bufs_["pt"].p, (_Float16*)bufs_["qt"].p);
-        auto* M = (_Float16*)bufs_["tmask"].p;
+        drawRope(ids3.data(), T, (_Float16*)bufs_[pf + "pt"].p, (_Float16*)bufs_[pf + "qt"].p);
+        auto* M = (_Float16*)bufs_[pf + "tmask"].p;
         for (int i = 0; i < T; i++)
-            for (int j = 0; j < T; j++) M[i * T + j] = (j <= i && (j < nc || j == i)) ? (_Float16)0.f : NEG;
+            for (int j = 0; j < T; j++) M[i * T + j] = (j <= i && (j < nc_ || j == i)) ? (_Float16)0.f : NEG;
         if (edit) {
             // rotations: ept/eqt for the prompt rows, epr/eqr for the picture's (the graphs keep the two apart)
-            buf("ept", T * HD * 2, err); buf("eqt", T * HD * 2, err);
-            buf("epr", (size_t)RN * HD * 2, err); buf("eqr", (size_t)RN * HD * 2, err);
-            buf("etrb", T * 2, err); buf("ertb", T * 2, err);
+            buf(pf + "ept", T * HD * 2, err); buf(pf + "eqt", T * HD * 2, err);
+            buf(pf + "epr", (size_t)RN * HD * 2, err); buf(pf + "eqr", (size_t)RN * HD * 2, err);
+            buf(pf + "etrb", T * 2, err); buf(pf + "ertb", T * 2, err);
             if (!err->empty()) return false;
             std::vector<float> t3(T * 3), r3((size_t)RN * 3);
-            for (int p = 0; p < T; p++) t3[p * 3] = t3[p * 3 + 1] = t3[p * 3 + 2] = (float)(p < slot ? p : p + shift);
+            for (int p = 0; p < T; p++) t3[p * 3] = t3[p * 3 + 1] = t3[p * 3 + 2] = (float)(p < slot_ ? p : p + shift);
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++) {
                     float* q = &r3[((size_t)y * w + x) * 3];
-                    q[0] = (float)slot; q[1] = (float)(y - (h - h / 2)); q[2] = (float)(x - (w - w / 2));
+                    q[0] = (float)slot_; q[1] = (float)(y - (h - h / 2)); q[2] = (float)(x - (w - w / 2));
                 }
-            drawRope(t3.data(), T, (_Float16*)bufs_["ept"].p, (_Float16*)bufs_["eqt"].p);
-            drawRope(r3.data(), RN, (_Float16*)bufs_["epr"].p, (_Float16*)bufs_["eqr"].p);
-            auto* tb = (_Float16*)bufs_["etrb"].p; auto* rb = (_Float16*)bufs_["ertb"].p;
+            drawRope(t3.data(), T, (_Float16*)bufs_[pf + "ept"].p, (_Float16*)bufs_[pf + "eqt"].p);
+            drawRope(r3.data(), RN, (_Float16*)bufs_[pf + "epr"].p, (_Float16*)bufs_[pf + "eqr"].p);
+            auto* tb = (_Float16*)bufs_[pf + "etrb"].p; auto* rb = (_Float16*)bufs_[pf + "ertb"].p;
             for (int j = 0; j < T; j++) {
-                tb[j] = (j >= slot && j < nc) ? (_Float16)0.f : NEG;   // prompt rows after the slot see the picture
-                rb[j] = j < slot ? (_Float16)0.f : NEG;                 // the picture sees the prompt before its slot
+                tb[j] = (j >= slot_ && j < nc_) ? (_Float16)0.f : NEG;   // prompt rows after the slot_ see the picture
+                rb[j] = j < slot_ ? (_Float16)0.f : NEG;                 // the picture sees the prompt before its slot_
             }
         }
         if (split_) {
@@ -516,7 +554,7 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
                     if (!c.exec(*g, e)) return false;
                 }
             };
-            if (!pipeline(ps, ahead_, runAll, nullptr, err)) return false;
+            if (!pipeline(ps, ahead_, runAll, nullptr, err, pf)) return false;
             if (j == 0) { *err = "no prefix graphs"; return false; }
         } else {
             auto gs = graphsFor("prefix");
@@ -538,19 +576,22 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
     double t3 = nowMs();
     // the per-step inputs exist before any per-step file is loaded (with small files they load mid-step)
     const std::string kbn = edit ? "ekb" : "kb";
-    buf("pi", (size_t)N * HD * 2, err); buf("qi", (size_t)N * HD * 2, err); buf(kbn, (size_t)(T + RN) * 2, err);
     buf("lat", (size_t)N * C * 2, err); buf("ts", 256 * 2, err);
-    if (!err->empty()) return false;
-    {
+    // the picture's positions follow its prompt's length: each pass has its own, and its own key mask
+    for (int pass = 0; pass < NPASS; pass++) {
+        const std::string pf = pass ? "u_" : "";
+        const int ncp = pass ? ncu : nc;
+        buf(pf + "pi", (size_t)N * HD * 2, err); buf(pf + "qi", (size_t)N * HD * 2, err); buf(pf + kbn, (size_t)(T + RN) * 2, err);
+        if (!err->empty()) return false;
         std::vector<float> ids3((size_t)N * 3);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
                 float* p = &ids3[((size_t)y * w + x) * 3];
-                p[0] = (float)(nc + shift); p[1] = (float)(y - (h - h / 2)); p[2] = (float)(x - (w - w / 2));
+                p[0] = (float)(ncp + shift); p[1] = (float)(y - (h - h / 2)); p[2] = (float)(x - (w - w / 2));
             }
-        drawRope(ids3.data(), N, (_Float16*)bufs_["pi"].p, (_Float16*)bufs_["qi"].p);
-        auto* kb = (_Float16*)bufs_[kbn].p;
-        for (int j = 0; j < T + RN; j++) kb[j] = (j < nc || j >= T) ? (_Float16)0.f : NEG;
+        drawRope(ids3.data(), N, (_Float16*)bufs_[pf + "pi"].p, (_Float16*)bufs_[pf + "qi"].p);
+        auto* kb = (_Float16*)bufs_[pf + kbn].p;
+        for (int j = 0; j < T + RN; j++) kb[j] = (j < ncp || j >= T) ? (_Float16)0.f : NEG;
     }
     // noise and the schedule (see schedule()), then 0
     std::vector<float> z((size_t)N * C);
@@ -582,13 +623,22 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
             for (int p = 0; access((draw_ + "/sp" + std::to_string(p) + ".bin").c_str(), R_OK) == 0; p++)
                 ps.push_back(draw_ + "/sp" + std::to_string(p) + ".bin");
             const std::string sg = (npuLorasSet() ? "l" : "") + (edit ? "e" + shape.substr(1) : shape) + "_";
-            auto runAll = [&j, &sg](QnnCtx& c, std::string* e) {
-                for (;; j++) {
-                    QnnCtx::Graph* g = nullptr;
-                    for (auto& gg : c.graphs()) if (gg.name == sg + std::to_string(j)) g = &gg;
-                    if (!g) return true;
-                    if (!c.exec(*g, e)) return false;
+            // this file's blocks for the prompt's pass, then (guidance) again on the negative prompt's buffers
+            auto runAll = [&](QnnCtx& c, std::string* e) {
+                const int j0 = j;
+                for (int pass = 0; pass < NPASS; pass++) {
+                    if (pass) {
+                        std::lock_guard<std::mutex> lk(bufMutex_);
+                        if (!bindAll(c, e, "u_")) return false;
+                    }
+                    for (j = j0;; j++) {
+                        QnnCtx::Graph* g = nullptr;
+                        for (auto& gg : c.graphs()) if (gg.name == sg + std::to_string(j)) g = &gg;
+                        if (!g) break;
+                        if (!c.exec(*g, e)) return false;
+                    }
                 }
+                return true;
             };
             if (!pipeline(ps, ahead_, runAll, &r->msSwapLoad, err)) return false;
             if (j == 0) { *err = "no graphs " + sg + "<k>"; return false; }
@@ -603,7 +653,8 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
         LOGI("model run %d done (sigma %.4f)", call + 1, sd);
         if (call == 0) for (const char* n : {"lat", "ts", "pi", "kb", "x1", "mods", "x16", "x17", "x18", "x20", "x24", "x28", "x31", "vel"}) if (bufs_.count(n)) dumpRaw(n, bufs_[n].p, bufs_[n].bytes);
         auto* vel = (const _Float16*)bufs_["vel"].p;
-        for (size_t k = 0; k < out.size(); k++) out[k] = (float)vel[k];
+        if (guided) samp::mixGuided(vel, (const _Float16*)bufs_["u_vel"].p, guide.g, out);
+        else for (size_t k = 0; k < out.size(); k++) out[k] = (float)vel[k];
         return true;
     };
     {
@@ -614,6 +665,7 @@ bool QwenImage::generate(const std::vector<int32_t>& ids, uint64_t seed, int W, 
         }
     }
     r->msSteps = nowMs() - t3;
+    dropPass();
     if (getenv("QIMG_DUMP")) { FILE* f = fopen((std::string(getenv("QIMG_DUMP")) + "/final.f32").c_str(), "wb"); if (f) { fwrite(z.data(), 4, z.size(), f); fclose(f); } }
 
     double t4 = nowMs();

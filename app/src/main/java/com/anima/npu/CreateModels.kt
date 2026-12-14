@@ -36,15 +36,21 @@ fun takesPicture(model: String, qwenEdits: Boolean) =
 data class GuidanceSpec(val min: Float, val max: Float, val usual: Float)
 
 /**
- * The guidance slider (and the negative prompt with it) for [model], or null when it has none. Only the MOSS models
- * draw with guidance: every other model is a fast version trained without it, where the setting would do nothing or
- * spoil the picture. [onGpu]: the model draws on the graphics chip, whose engine has no guidance yet.
+ * The guidance slider (and the negative prompt with it) for [model], or null when it has none. The fast models were
+ * trained to draw without guidance, so it starts off (1) for them; raised, every step draws twice and pictures burn
+ * above about 1.5. [onGpu]: the model draws on the graphics chip, whose engine has no guidance yet. [editing]: a
+ * picture to edit is chosen; a Qwen-Image edit's second pass needs another ~1.8 GB and got the app killed on a 12 GB phone.
  */
-fun guidanceSpec(model: String, onGpu: Boolean): GuidanceSpec? = if (onGpu) null else when (model) {
+fun guidanceSpec(model: String, onGpu: Boolean, editing: Boolean = false): GuidanceSpec? =
+    if (onGpu || (editing && model == "qwen")) null else when (model) {
     "moss" -> GuidanceSpec(1f, 2f, 1f)        // the 8-step add-on: off (1.0) unless raised a little
     "moss-base" -> GuidanceSpec(1f, 7f, 3f)   // its makers' usual 3
+    in GUIDED_FAST -> GuidanceSpec(1f, 4f, 1f)
     else -> null
 }
+
+/** The fast models whose drawing code runs the negative prompt's pass. */
+private val GUIDED_FAST = setOf("anima", "klein", "krea", "qwen", "fibo", "ideogram", "wan")
 
 /** The guidance [model] draws with: the job's own ([jobValue] > 0), else the model's usual, else 1 (none). */
 fun resolvedGuidance(model: String, jobValue: Float): Float =

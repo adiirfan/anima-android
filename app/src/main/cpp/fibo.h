@@ -28,6 +28,7 @@ struct FiboResult {
 class Fibo {
 public:
     samp::Choice sampling;   // for the next generate(): sampler and noise levels (default: the model's own)
+    samp::Guide guide;       // for the next generate(): above 1 a second pass per step with guide.ids (the negative edit prompt)
     ~Fibo();
     bool init(const std::string& dir, const std::string& libDir, std::string* err);
     // ids: "<|im_start|>user\n" + the JSON edit request with its 576 <|image_pad|> words + "<|im_end|>\n

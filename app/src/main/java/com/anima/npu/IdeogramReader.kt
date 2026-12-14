@@ -1,6 +1,8 @@
 package com.anima.npu
 
 import android.content.Context
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 
 /**
@@ -38,4 +40,22 @@ object IdeogramReader {
             work.deleteRecursively()
         }
     }
+
+    /**
+     * The negative prompt's rows for guidance. Kept in the model's folder with its text, so the next picture with the
+     * same negative prompt skips the reader's second load (about 8 s).
+     */
+    fun readNegative(ctx: Context, store: ModelStore, negative: String, say: (String) -> Unit = {}, aiChip: Boolean = true): FloatArray {
+        val dir = store.modelDir(ctx)
+        val cache = File(dir, "negative_rows.f32")
+        val label = File(dir, "negative_text.txt")
+        val text = negative.trim()
+        if (runCatching { label.readText() }.getOrNull() == text) runCatching { load(cache) }.getOrNull()?.let { return it }
+        val rows = read(ctx, store, text, say, aiChip)
+        DataOutputStream(cache.outputStream().buffered()).use { o -> o.writeInt(rows.size); for (v in rows) o.writeFloat(v) }
+        label.writeText(text)
+        return rows
+    }
+
+    private fun load(f: File): FloatArray = DataInputStream(f.inputStream().buffered()).use { i -> FloatArray(i.readInt()) { i.readFloat() } }
 }

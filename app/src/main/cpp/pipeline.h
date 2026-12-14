@@ -20,6 +20,7 @@ struct GenRequest {
     float guideEnd = 0.5f;         // the guide steers the first part of the steps (ComfyUI's end_percent)
     std::vector<float> noise;      // optional 16*(h/8)*(w/8) starting noise (self-test); empty = from seed
     samp::Choice sampling;         // sampler and noise levels (default: Euler along sigmas(steps))
+    samp::Guide cfg;               // guidance above 1: a second pass per step with the negative prompt (ids, ids2, rows)
     // LoRAs on the neural unit: per drawing piece (4) its slots A (rows x rank) and B (rank x cols) in fp16, as
     // Lora.packSlots lays them out; empty = no LoRA (the plain "s<W>x<H>" graphs), else the "l<W>x<H>" graphs.
     // (pointer, count) into memory the caller keeps alive for the whole drawing; nothing is copied.
@@ -59,7 +60,8 @@ private:
     bool loadDraw(std::string* err);
     bool loadPart(int k, std::string* err);
     int resident() const { return mode_ <= 1 ? 4 : mode_ == 2 ? 2 : 0; }
-    bool runText(const GenRequest& req, std::vector<float>* ctx, std::string* err);
+    bool runText(const std::vector<int32_t>& qwenIds, const std::vector<int32_t>& t5Ids, const std::vector<float>& t5Weights,
+                 std::vector<float>* ctx, std::string* err);
     bool runGuide(const GenRequest& req, std::vector<float>* cemb, std::string* err);
     int mode_ = 1;
     uint64_t groupSpill_ = 0;  // largest scratch need among the decoder and drawing pieces at this size

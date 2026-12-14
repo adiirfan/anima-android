@@ -14,6 +14,7 @@
 #include <future>
 #include <memory>
 #include <random>
+#include <set>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "fibo", __VA_ARGS__)
 
@@ -63,6 +64,13 @@ std::string streamKey(const std::string& name) {
     return name.substr(0, 2) + std::to_string(atoi(name.c_str() + 2) % 2);
 }
 
+// Buffers the negative prompt's pass shares with the prompt's: the picture being drawn and the edit picture's latent,
+// the time, the positions, and the reader's taps (read again for the negative prompt before its prep runs).
+bool sharedAcrossPasses(const std::string& n) {
+    static const std::set<std::string> s{"lat", "rlat", "ts", "temb", "pg", "qg", "pi", "qi", "pr", "qr"};
+    return s.count(n) > 0 || n.rfind("ft", 0) == 0;
+}
+
 }  // namespace
 
 Fibo::~Fibo() {
@@ -106,7 +114,8 @@ bool Fibo::bindAll(QnnCtx& c, std::string* err, const std::string& prefix) {
                     if (!npuLoraBindCtx(c, g, i, k, b, &loraFilled_, err)) return false;
                     continue;
                 }
-                Shm& s = buf(prefix + streamKey(names[i]), bytes[i], err);
+                const std::string key = streamKey(names[i]);
+                Shm& s = buf((prefix == "u_" && sharedAcrossPasses(key) ? "" : prefix) + key, bytes[i], err);
                 if (!err->empty()) return false;
                 if (!c.bind(g, io == 0, i, s, err)) return false;
             }
@@ -225,7 +234,12 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
 
     // ---- reader (Qwen3-VL-4B's language half): the words, with the vision tower's rows in the picture's place
     t0 = nowMs();
-    {
+    // reads [ids] (the picture's rows at its <|image_pad|> words) into the taps ft<l>; run again for the negative prompt
+    auto readPrompt = [&](const std::vector<int32_t>& ids) -> bool {
+        const int n = (int)ids.size();
+        int img = -1;
+        for (int i = 0; i < n && img < 0; i++) if (ids[i] == 151655) img = i;
+        if (n > T || img < 0 || img + NV > n || ids[img + NV - 1] != 151655) { *err = "edit prompt needs 576 <|image_pad|> words and at most 704 in all"; return false; }
         buf("fx0", (size_t)T * D * 2, err); buf("fp", (size_t)T * HD * 2, err); buf("fq", (size_t)T * HD * 2, err);
         buf("fmask", (size_t)T * T * 2, err);
         for (int i = 0; i < 3; i++) buf("fds" + std::to_string(i), (size_t)T * D * 2, err);
@@ -273,20 +287,22 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
             if (!g) { *e = "reader graph t704 missing"; return false; }
             return c.exec(*g, e);
         };
-        if (!pipeline(ps, run, nullptr, err)) return false;
-        // the reader's own buffers are no longer needed
+        return pipeline(ps, run, nullptr, err);
+    };
+    // the reader's own buffers, once every prompt is read
+    auto freeReader = [&] {
         for (const char* k : {"fx0", "fx1", "fx2", "fx3", "fmask", "fds0", "fds1", "fds2", "vpx", "vm", "vd0", "vd1", "vd2"}) {
             auto it = bufs_.find(k);
             if (it != bufs_.end()) { g_rpc.free(it->second.p); bufs_.erase(it); }
         }
-    }
-    r->msReader = nowMs() - t0;
-
+    };
     // ---- once per edit: the 320 gist rows and the injection blocks' prompt keys/values
     t0 = nowMs();
-    std::vector<_Float16> xg0;
-    {
-        Shm& kb = buf("kb", (size_t)T * 2, err);
+    std::vector<_Float16> xg0, xg0u;
+    // the taps of [ids] -> gist rows and keys/values, into the buffers of pass [pf] ("" the prompt, "u_" the negative)
+    auto runPrep = [&](const std::vector<int32_t>& ids, const std::string& pf, std::vector<_Float16>& keepXg) -> bool {
+        const int n = (int)ids.size();
+        Shm& kb = buf(pf + "kb", (size_t)T * 2, err);
         if (!err->empty()) return false;
         auto* b = (_Float16*)kb.p;
         for (int j = 0; j < T; j++) b[j] = j < n ? (_Float16)0.f : NEG;
@@ -303,17 +319,28 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
                 if (b.first.rfind(prefix, 0) == 0)
                     if (FILE* f = fopen((dir_ + "/dump_out/" + b.first + ".f16").c_str(), "wb")) { fwrite(b.second.p, 1, b.second.bytes, f); fclose(f); }
         };
-        if (dump) {
+        if (dump && pf.empty()) {
             save("ft"); save("kb");
             if (FILE* f = fopen((dir_ + "/dump_out/ids.txt").c_str(), "w")) { for (int id : ids) fprintf(f, "%d\n", id); fclose(f); }
         }
-        if (!runFile("fprep.bin", err)) return false;
-        if (dump) { save("xg"); save("ck"); save("cv"); }
-        Shm& g = bufs_["xg0"];   // "xg2" lands in stream buffer xg0; each step overwrites it, so keep a copy
-        xg0.assign((const _Float16*)g.p, (const _Float16*)g.p + g.bytes / 2);
+        if (!runFile("fprep.bin", err, pf)) return false;
+        if (dump && pf.empty()) { save("xg"); save("ck"); save("cv"); }
+        Shm& g = bufs_[pf + "xg0"];   // "xg2" lands in stream buffer xg0; each step overwrites it, so keep a copy
+        keepXg.assign((const _Float16*)g.p, (const _Float16*)g.p + g.bytes / 2);
         for (auto it = bufs_.begin(); it != bufs_.end();) {   // the taps were read; free them
             if (it->first.rfind("ft", 0) == 0) { g_rpc.free(it->second.p); it = bufs_.erase(it); } else ++it;
         }
+        return true;
+    };
+    const bool guided = guide.on();
+    LOGI("Fibo: guidance %.2f, %d pass%s per step", guide.g, guided ? 2 : 1, guided ? "es" : "");
+    {
+        double tr = nowMs();
+        if (!readPrompt(ids)) return false;
+        r->msReader = nowMs() - tr;
+        if (!runPrep(ids, "", xg0)) return false;
+        if (guided && (!readPrompt(guide.ids) || !runPrep(guide.ids, "u_", xg0u))) return false;
+        freeReader();
     }
     r->msPrep = nowMs() - t0;
 
@@ -359,6 +386,8 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
             ts[k] = (_Float16)std::cos(a); ts[128 + k] = (_Float16)std::sin(a);
         }
         if (call > 0) memcpy(bufs_["xg0"].p, xg0.data(), xg0.size() * 2);
+        if (call > 0 && guided) memcpy(bufs_["u_xg0"].p, xg0u.data(), xg0u.size() * 2);
+        bool joined = false;   // the negative pass has taken its copy of the picture rows from the shared first blocks
         // blocks 2-45 hold two versions: f<k> (the whole block, also keeps the gist and edit-picture keys/values
         // kgc/vgc/krc/vrc<k>) for the first model run, and c<k> (only the picture rows, reusing those) for the later
         // runs, about a third faster. Only the one needed is loaded; files with one version always run it. With
@@ -366,17 +395,37 @@ bool Fibo::generate(const std::vector<int32_t>& ids, uint64_t seed, const uint8_
         const std::string L = npuLorasSet() ? "l" : "";
         const char want = call == 0 ? 'f' : 'c';
         auto keep = [want, L](const std::string& g) { return g.size() > L.size() && g.compare(0, L.size(), L) == 0 && g[L.size()] == want && loraKindWanted(g); };
-        auto run = [want, L](QnnCtx& c, std::string* e) {
+        auto run = [&, want, L](QnnCtx& c, std::string* e) {
             QnnCtx::Graph* pick = nullptr;
             for (auto& g : c.graphs()) if (loraKindWanted(g.name) && g.name.size() > L.size() && g.name[L.size()] == want) pick = &g;
             if (!pick) for (auto& g : c.graphs()) if (loraKindWanted(g.name) && g.name.size() > L.size() && g.name[L.size()] == 'f') pick = &g;
             if (!pick) { *e = L.empty() ? "a drawing file has no graph to run" : "This Fibo download has no room for LoRAs on the AI chip. Update Fibo on the models page, or draw it on the graphics chip."; return false; }
+            if (!c.exec(*pick, e)) return false;
+            // the first blocks see only the pictures: shared. From the first block that mixes in the prompt (gist
+            // rows, or the gist's kept keys) on, the negative pass runs it too, on its own buffers.
+            bool joint = false;
+            for (auto& in : pick->inNames) if (in.rfind("xg", 0) == 0 || in.rfind("kgc", 0) == 0) joint = true;
+            if (!guided || !joint) return true;
+            std::lock_guard<std::mutex> lk(bufMutex_);
+            if (!joined) {
+                for (auto& in : pick->inNames)
+                    if (in.rfind("xi", 0) == 0 || in.rfind("xr", 0) == 0) {
+                        const std::string k = streamKey(in);
+                        Shm& a = bufs_[k];
+                        Shm& b = buf("u_" + k, a.bytes, e);
+                        if (!e->empty()) return false;
+                        memcpy(b.p, a.p, a.bytes);
+                    }
+                joined = true;
+            }
+            if (!bindAll(c, e, "u_")) return false;
             return c.exec(*pick, e);
         };
         if (!pipeline(ps, run, &r->msSwapLoad, err, keep)) return false;
         LOGI("model run %d done (sigma %.4f)", call + 1, sd);
         auto* vel = (const _Float16*)bufs_["vel"].p;
-        for (size_t k = 0; k < out.size(); k++) out[k] = (float)vel[k];
+        if (guided) samp::mixGuided(vel, (const _Float16*)bufs_["u_vel"].p, guide.g, out);
+        else for (size_t k = 0; k < out.size(); k++) out[k] = (float)vel[k];
         return true;
     };
     {

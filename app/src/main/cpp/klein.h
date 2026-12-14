@@ -19,6 +19,7 @@ struct KleinRequest {
     int width = 512, height = 512;
     std::vector<uint32_t> edit;    // optional width*height ARGB picture to edit; empty = new picture
     samp::Choice sampling;         // sampler and noise levels (default: Euler along sigmas(steps, tokens))
+    samp::Guide guide;             // guidance above 1: a second pass per step with guide.ids, the negative prompt
 };
 
 struct KleinResult {
@@ -38,7 +39,7 @@ public:
     static std::vector<float> sigmas(int steps, int imageTokens);
 
 private:
-    bool runText(const KleinRequest& req, std::vector<float> taps[3], std::string* err);
+    bool runText(const std::vector<int32_t>& ids, std::vector<float> taps[3], std::string* err);
     bool loadPart(int k, std::string* err);
     int resident() const { return mode_ <= 1 ? 4 : mode_ == 2 ? 2 : 0; }
     int mode_ = 1;

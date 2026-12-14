@@ -160,7 +160,12 @@ bool Wan::bindAll(QnnCtx& c, std::string* err) {
                     if (!npuLoraBindCtx(c, g, i, k, b, &loraFilled_, err)) return false;
                     continue;
                 }
-                Shm& s = buf(streamKey(names[i]), bytes[i], err);
+                std::string key = streamKey(names[i]);
+                // the negative prompt's pass: its own prompt keys/values (ck<i>, cv<i>), stream rows and velocity
+                if (!pass_.empty() && (key == "x0" || key == "x1" || key == "vel" ||
+                                       ((key.rfind("ck", 0) == 0 || key.rfind("cv", 0) == 0) && key.size() > 2 && isdigit((unsigned char)key[2]))))
+                    key += pass_;
+                Shm& s = buf(key, bytes[i], err);
                 if (!err->empty()) return false;
                 if (!c.bind(g, io == 0, i, s, err)) return false;
             }
@@ -198,6 +203,15 @@ bool Wan::init(const std::string& dir, const std::string& libDir, std::string* e
 
 bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, WanResult* r, std::string* err,
                    const std::function<void(int, int)>& progress) {
+    // the negative prompt's pass buffers: emptied before a drawing (a stopped one may have left them, sized for
+    // another kind of picture) and after the steps, so a guided picture holds no extra memory afterwards
+    auto dropPass = [this] {
+        for (auto it = bufs_.begin(); it != bufs_.end();) {
+            const std::string& k = it->first;
+            if (k == "x0u" || k == "x1u" || k == "velu" || ((k.rfind("ck", 0) == 0 || k.rfind("cv", 0) == 0) && k.back() == 'u')) { g_rpc.free(it->second.p); it = bufs_.erase(it); } else ++it;
+        }
+    };
+    dropPass();
     // The Turbo model is a 4-step distill trained on these noise levels (timesteps 1000/750/500/250, shift 5). Each
     // step predicts the clean clip and re-noises it with fresh noise to the next level. The old schedule from
     // sigmas.txt (8 levels, plain flow steps) left blocky, smeared patches (2026-11-18); the file is still shipped but
@@ -236,15 +250,26 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
         std::string lg;
         if (!npuLoraGraph(dir_ + "/prep.bin", "prep", "Wan", &lg, err) || !npuLoraGraph(dir_ + "/w0.bin", "w0", "Wan", &lg, err))
             return false;
-        Shm& cx = buf("ctx", (size_t)T * TXT * 2, err);
-        if (!err->empty()) return false;
-        auto* x = (_Float16*)cx.p;
-        memset(x, 0, (size_t)T * TXT * 2);   // ComfyUI zeroes the rows after the words
-        for (size_t k = 0; k < (size_t)n * TXT; k++) x[k] = (_Float16)rows[k];
-        if (!runFile("prep.bin", err)) return false;
-        auto it = bufs_.find("ctx");
-        g_rpc.free(it->second.p); bufs_.erase(it);
+        const int nu = (int)(guide.rows.size() / TXT);
+        if (guide.on() && (nu < 1 || nu > T)) { *err = "negative prompt too long (more than 512 words)"; return false; }
+        for (int ps = 0; ps < (guide.on() ? 2 : 1); ps++) {   // with guidance the negative prompt's keys/values too
+            Shm& cx = buf("ctx", (size_t)T * TXT * 2, err);
+            if (!err->empty()) return false;
+            auto* x = (_Float16*)cx.p;
+            memset(x, 0, (size_t)T * TXT * 2);   // ComfyUI zeroes the rows after the words
+            const float* src = ps ? guide.rows.data() : rows;
+            for (size_t k = 0; k < (size_t)(ps ? nu : n) * TXT; k++) x[k] = (_Float16)src[k];
+            pass_ = ps ? "u" : "";
+            const bool ran = runFile("prep.bin", err);
+            pass_.clear();
+            if (!ran) return false;
+            auto it = bufs_.find("ctx");
+            g_rpc.free(it->second.p); bufs_.erase(it);
+        }
+        LOGI("Wan: guidance %.2f, %d pass%s per step", guide.g, guide.on() ? 2 : 1, guide.on() ? "es" : "");
     }
+    const bool guided = guide.on();
+    const int NPASS = guided ? 2 : 1;
     // ---- rotation tables, shared by every block and step
     buf("pw", (size_t)L * 128 * 2, err); buf("qw", (size_t)L * 128 * 2, err);
     if (!err->empty()) return false;
@@ -326,6 +351,12 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
                                     q[rr * C * 4 + ch * 4 + dy * 2 + dx] = (_Float16)at[zat(ch, f) + (size_t)(2 * py + dy) * LH + 2 * px + dx];
                     }
             if (!runFile("emb.bin", err)) return false;
+            if (guided) {   // the negative pass starts from the same stream rows
+                Shm& a = bufs_["x0"];
+                Shm& b = buf("x0u", a.bytes, err);
+                if (!err->empty()) return false;
+                memcpy(b.p, a.p, a.bytes);
+            }
         }
         // the 30 blocks, loaded ahead on helper threads
         std::vector<std::unique_ptr<QnnCtx>> ctxs(NB);
@@ -359,15 +390,31 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
             if (look_ > 0 && next < NB) start(next++);
             QnnCtx::Graph* g = runGraph(*ctxs[k]);
                 if (!g) { *err = paths[k] + " has no graph"; ok = false; break; }
-                if (!bindAll(*ctxs[k], err) || !ctxs[k]->exec(*g, err)) ok = false;
+                for (int ps = 0; ps < NPASS && ok; ps++) {   // both passes through this block before the next one loads
+                    pass_ = ps ? "u" : "";
+                    if (!bindAll(*ctxs[k], err) || !ctxs[k]->exec(*g, err)) ok = false;
+                }
+                pass_.clear();
             ctxs[k].reset();
             if (look_ == 0 && next < NB) start(next++);   // no room for two: the next loads once this one is gone
         }
         for (int k = 0; k < NB; k++) if (loads[k].valid()) loads[k].wait();
         if (!ok) return false;
         if (!runFile("head.bin", err)) return false;
+        std::vector<_Float16> guided16;
+        if (guided) {
+            pass_ = "u";
+            const bool ran = runFile("head.bin", err);
+            pass_.clear();
+            if (!ran) return false;
+            const Shm& vc = bufs_["vel"];
+            const auto* c16 = (const _Float16*)vc.p;
+            const auto* u16 = (const _Float16*)bufs_["velu"].p;
+            guided16.resize(vc.bytes / 2);
+            for (size_t k = 0; k < guided16.size(); k++) { float u = (float)u16[k]; guided16[k] = (_Float16)(u + guide.g * ((float)c16[k] - u)); }
+        }
         // velocity rows (rows, (dy, dx, channel)) -> the clip's layout
-        auto* v = (const _Float16*)bufs_["vel"].p;
+        auto* v = guided ? guided16.data() : (const _Float16*)bufs_["vel"].p;
         if (i == 0) wanDump(dir_, "vel0.f16", v, bufs_["vel"].bytes);
         for (int f = 0; f < F; f++)
             for (int py = 0; py < PH; py++)
@@ -391,6 +438,7 @@ bool Wan::generate(const float* rows, int n, const uint8_t* rgb, uint64_t seed, 
         }
     }
     r->msSteps = nowMs() - t0;
+    dropPass();
     wanDump(dir_, "zfinal.f32", z.data(), z.size() * 4);
     for (const char* k : {"m0", "m1", "m2", "m3", "m4", "m5", "er", "patches", "pw", "qw"}) {   // drawing's buffers
         auto it = bufs_.find(k);

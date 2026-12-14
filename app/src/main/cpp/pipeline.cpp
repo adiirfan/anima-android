@@ -2,6 +2,7 @@
 
 #include <android/log.h>
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "anima", __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "anima", __VA_ARGS__)
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -231,13 +232,17 @@ bool Pipeline::runGuide(const GenRequest& req, std::vector<float>* cemb, std::st
     return runNamed(gr, {{"img", img.data()}}, {{"cemb", cemb->data()}}, err);
 }
 
-bool Pipeline::runText(const GenRequest& req, std::vector<float>* ctx, std::string* err) {
-    int tq = (int)req.qwenIds.size(), tt = (int)req.t5Ids.size();
+bool Pipeline::runText(const std::vector<int32_t>& qwenIds, const std::vector<int32_t>& t5Ids, const std::vector<float>& t5Weights,
+                       std::vector<float>* ctx, std::string* err) {
+    // an empty negative prompt has no Qwen words: one padding word stands in, so the reader sees something
+    static const std::vector<int32_t> kPadOnly{QWEN_PAD};
+    const std::vector<int32_t>& qids = qwenIds.empty() ? kPadOnly : qwenIds;
+    int tq = (int)qids.size(), tt = (int)t5Ids.size();
     if (tq < 1 || tq > NQ) { *err = "prompt too long for the Qwen reader (" + std::to_string(tq) + " > 256 pieces)"; return false; }
     if (tt < 1 || tt > NT - 1) { *err = "prompt too long (" + std::to_string(tt) + " > 255 pieces)"; return false; }
     std::vector<float> qe((size_t)NQ * H), te((size_t)NT * H, 0.f), sb(NQ), tb(NT), keep(NT);
     for (int r = 0; r < NQ; r++) {
-        int32_t id = r < tq ? req.qwenIds[r] : QWEN_PAD;
+        int32_t id = r < tq ? qids[r] : QWEN_PAD;
         if (id < 0 || id >= 151936) { *err = "bad Qwen id"; return false; }
         if (qwenQ8_) {
             const int8_t* row = qwenQ8_ + (size_t)id * H;
@@ -251,14 +256,14 @@ bool Pipeline::runText(const GenRequest& req, std::vector<float>* ctx, std::stri
     }
     for (int r = 0; r < NT; r++) {
         if (r < tt) {
-            int32_t id = req.t5Ids[r];
+            int32_t id = t5Ids[r];
             if (id < 0 || id >= 32128) { *err = "bad T5 id"; return false; }
             const uint16_t* row = t5Table_ + (size_t)id * H;
             for (int k = 0; k < H; k++) te[(size_t)r * H + k] = h2f(row[k]);
         }
         tb[r] = r < tt ? 0.f : NEG;
         // ComfyUI multiplies the adapter's output rows by the emphasis weights; padded rows are zero.
-        keep[r] = r < tt ? (req.t5Weights.size() == (size_t)tt ? req.t5Weights[r] : 1.f) : 0.f;
+        keep[r] = r < tt ? (t5Weights.size() == (size_t)tt ? t5Weights[r] : 1.f) : 0.f;
     }
     if (!text_.loaded() && !text_.load(dir_ + "/text.bin", err)) return false;
     ctx->assign((size_t)NT * H, 0.f);
@@ -340,8 +345,11 @@ GenResult Pipeline::generate(const GenRequest& req, const std::function<void(int
     }
 
     double t0 = nowMs();
-    std::vector<float> ctx, cemb;
-    if (!runText(req, &ctx, &err)) return res;
+    std::vector<float> ctx, cemb, nctx;   // the prompt's rows, the guide picture's, and with guidance the negative prompt's
+    const bool guided = req.cfg.on();
+    if (!runText(req.qwenIds, req.t5Ids, req.t5Weights, &ctx, &err)) return res;
+    if (guided && !runText(req.cfg.ids, req.cfg.ids2, req.cfg.rows, &nctx, &err)) return res;
+    LOGI("Anima: guidance %.2f, %d pass%s per step", req.cfg.g, guided ? 2 : 1, guided ? "es" : "");
     if (!runGuide(req, &cemb, &err)) return res;
     double t1 = nowMs();
     res.msText = t1 - t0;
@@ -363,6 +371,8 @@ GenResult Pipeline::generate(const GenRequest& req, const std::function<void(int
     }
     std::vector<float> x((size_t)L * 68), emb(D), h((size_t)L * D), h2((size_t)L * D), embN(D), lora(3 * D),
         out((size_t)L * 64), st(1);
+    std::vector<float> hn, embNn, loran, outn;   // the negative pass's own rows
+    if (guided) { hn.resize(h.size()); embNn.resize(D); loran.resize(3 * D); outn.resize(out.size()); }
     const float cut = percentToSigma(req.guideEnd);
     // fresh noise for the samplers that add some (euler_ancestral, lcm, er_sde): the seed's stream after the start
     std::mt19937_64 rng2(req.seed ^ 0x9E3779B97F4A7C15ull);
@@ -390,23 +400,31 @@ GenResult Pipeline::generate(const GenRequest& req, const std::function<void(int
             }
             return true;
         };
+        // each piece runs for both passes before the next one loads, so pieces loaded per step load once
+        const int NP = guided ? 2 : 1;
         if (!loadPart(0, &err) || !slots(0)) return false;
-        if (!runNamed(part_[0], {{"x", x.data()}, {"emb", emb.data()}, {"ctx", ctx.data()}, {"cemb", cemb.data()}, {"st", st.data()}},
-                      {{"x_out", h.data()}, {"emb_out", embN.data()}, {"lora_out", lora.data()}}, &err)) return false;
+        for (int p = 0; p < NP; p++)
+            if (!runNamed(part_[0], {{"x", x.data()}, {"emb", emb.data()}, {"ctx", (p ? nctx : ctx).data()}, {"cemb", cemb.data()}, {"st", st.data()}},
+                          {{"x_out", (p ? hn : h).data()}, {"emb_out", (p ? embNn : embN).data()}, {"lora_out", (p ? loran : lora).data()}}, &err)) return false;
         done(0);
         for (int k = 1; k <= 2; k++) {
             if (!loadPart(k, &err) || !slots(k)) return false;
-            if (!runNamed(part_[k], {{"x", h.data()}, {"emb", embN.data()}, {"lora", lora.data()}, {"ctx", ctx.data()},
-                                     {"cemb", cemb.data()}, {"st", st.data()}},
-                          {{"x_out", h2.data()}}, &err)) return false;
+            for (int p = 0; p < NP; p++) {
+                std::vector<float>& hp_ = p ? hn : h;
+                if (!runNamed(part_[k], {{"x", hp_.data()}, {"emb", (p ? embNn : embN).data()}, {"lora", (p ? loran : lora).data()},
+                                         {"ctx", (p ? nctx : ctx).data()}, {"cemb", cemb.data()}, {"st", st.data()}},
+                              {{"x_out", h2.data()}}, &err)) return false;
+                std::swap(hp_, h2);
+            }
             done(k);
-            std::swap(h, h2);
         }
         if (!loadPart(3, &err) || !slots(3)) return false;
-        if (!runNamed(part_[3], {{"x", h.data()}, {"emb", embN.data()}, {"lora", lora.data()}, {"ctx", ctx.data()},
-                                 {"cemb", cemb.data()}, {"st", st.data()}},
-                      {{"out", out.data()}}, &err)) return false;
+        for (int p = 0; p < NP; p++)
+            if (!runNamed(part_[3], {{"x", (p ? hn : h).data()}, {"emb", (p ? embNn : embN).data()}, {"lora", (p ? loran : lora).data()},
+                                     {"ctx", (p ? nctx : ctx).data()}, {"cemb", cemb.data()}, {"st", st.data()}},
+                          {{"out", (p ? outn : out).data()}}, &err)) return false;
         done(3);
+        if (guided) samp::mixGuided(out, outn, req.cfg.g);
         unpatchify(out.data(), v.data(), hp, wp);
         return true;
     };

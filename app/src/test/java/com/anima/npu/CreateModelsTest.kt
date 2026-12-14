@@ -57,10 +57,22 @@ class CreateModelsTest {
         assertEquals(GuidanceSpec(1f, 7f, 3f), guidanceSpec("moss-base", onGpu = false))
     }
 
-    // the other models are fast versions trained without guidance: no control that does nothing
-    @Test fun guidanceOnlyForMoss() {
-        for (m in listOf("anima", "klein", "krea", "qwen", "fibo", "wan")) assertEquals(m, null, guidanceSpec(m, onGpu = false))
+    // the fast models: off (1) unless raised, up to 4
+    @Test fun fastModelsGetGuidanceOffByDefault() {
+        for (m in listOf("anima", "klein", "krea", "qwen", "fibo", "ideogram", "wan")) assertEquals(m, GuidanceSpec(1f, 4f, 1f), guidanceSpec(m, onGpu = false))
     }
+
+    // the upscaler draws nothing from a prompt: no control that does nothing
+    @Test fun noGuidanceWhereTheDrawingCannotUseIt() = assertEquals(null, guidanceSpec("upscale", onGpu = false))
+
+    // a Qwen-Image edit's second pass does not fit in a 12 GB phone's memory (the app was killed on the Fold)
+    @Test fun noGuidanceForQwenEdits() {
+        assertEquals(null, guidanceSpec("qwen", onGpu = false, editing = true))
+        assertEquals(GuidanceSpec(1f, 4f, 1f), guidanceSpec("qwen", onGpu = false, editing = false))
+        assertEquals(GuidanceSpec(1f, 4f, 1f), guidanceSpec("klein", onGpu = false, editing = true))
+    }
+
+    @Test fun kleinGuidanceHiddenOnGpu() = assertEquals(null, guidanceSpec("klein", onGpu = true))
 
     // the graphics-chip engine has no guidance yet
     @Test fun guidanceHiddenOnGpu() = assertEquals(null, guidanceSpec("moss", onGpu = true))
@@ -80,7 +92,7 @@ class CreateModelsTest {
         assertEquals(0f, s.jobGuidance()); assertEquals("", s.jobNegative())
         s.model = "moss"
         assertEquals(1.5f, s.jobGuidance()); assertEquals("blurry", s.jobNegative())
-        s.model = "anima"; s.guidances["anima"] = 4f; s.negatives["anima"] = "x"
+        s.model = "upscale"; s.guidances["upscale"] = 4f; s.negatives["upscale"] = "x"
         assertEquals("a model without guidance sends none", 0f, s.jobGuidance()); assertEquals("", s.jobNegative())
     }
 

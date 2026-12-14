@@ -157,5 +157,12 @@ object Engine {
      */
     external fun setSampling(sampler: Int, sigmas: DoubleArray?, erFirst: Double)
 
+    /**
+     * Guidance for the next AI-chip picture only: [g] above 1 draws each step twice, the second time with the negative
+     * prompt as token ids ([ids]) or reader rows ([rows]), whichever that model reads. Anima: [ids] the Qwen ids,
+     * [rows] the T5 emphasis weights, [ids2] the T5 ids.
+     */
+    external fun setGuidance(g: Float, ids: IntArray?, rows: FloatArray?, ids2: IntArray?)
+
     external fun release()
 }
