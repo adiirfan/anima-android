@@ -20,7 +20,9 @@ import hashlib, json, os, sys
 out, build, notes = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 apk = os.path.join(out, "anima.apk")
 sha = hashlib.sha256(open(apk, "rb").read()).hexdigest()
-json.dump({"build": build, "size": os.path.getsize(apk), "sha256": sha, "notes": notes}, open(os.path.join(out, "latest.json"), "w"))
+# the app shows these notes in a one-line banner: only the first line goes there, the release page gets them all
+short = next((l.strip() for l in notes.splitlines() if l.strip()), "")
+json.dump({"build": build, "size": os.path.getsize(apk), "sha256": sha, "notes": short}, open(os.path.join(out, "latest.json"), "w"))
 PYEOF
 gh release create "b$BUILD" $OUT/anima.apk $OUT/latest.json --repo "$REPO" --title "Build $BUILD" --notes "${1:-}" --latest
 echo "published build $BUILD ($OUT)"

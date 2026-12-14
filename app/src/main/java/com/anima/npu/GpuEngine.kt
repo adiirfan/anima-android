@@ -129,7 +129,9 @@ object GpuEngine {
         // the big readers), they are used straight from the file instead; slower on a long prompt
         if (lowMemory(ctx, 14)) pb.environment()["READER_NOCOPY"] = "1"
         pb.environment().putAll(env)
+        DrawStop.check()
         val proc = pb.start()
+        DrawStop.watch(proc)
         val last = ArrayDeque<String>()
         try {
             proc.inputStream.bufferedReader().forEachLine { l ->
@@ -139,8 +141,10 @@ object GpuEngine {
                 line(l)
             }
             val code = proc.waitFor()
+            DrawStop.check()   // ended by the Stop button
             if (code != 0) error("$lib stopped (code $code): ${last.joinToString(" | ")}")
         } finally {
+            DrawStop.watch(null)
             if (proc.isAlive) proc.destroy()
         }
     }

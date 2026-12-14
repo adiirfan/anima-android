@@ -423,6 +423,10 @@ JNIEXPORT jlong JNICALL Java_com_anima_npu_Engine_npuBusyNs(JNIEnv*, jobject) {
 }
 
 // Called from the screen thread when the app leaves the screen: never wait for a running picture.
+JNIEXPORT void JNICALL Java_com_anima_npu_Engine_stopDrawing(JNIEnv*, jobject, jboolean on) {
+    samp::stopFlag() = on;
+}
+
 JNIEXPORT void JNICALL Java_com_anima_npu_Engine_release(JNIEnv*, jobject) {
     std::unique_lock<std::mutex> l(g_mu, std::try_to_lock);
     if (!l.owns_lock()) { g_releaseLater = true; return; }

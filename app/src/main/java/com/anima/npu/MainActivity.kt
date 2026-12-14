@@ -518,7 +518,9 @@ class MainActivity : ComponentActivity() {
                             AppUpdate.available?.let { u ->
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Update available" + (u.notes.takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""),
-                                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                                        // a long release description must not push the page off the screen
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     TextButton(onClick = { lifecycleScope.launch { AppUpdate.install(ctx) {
                                         when {
                                             QueueService.running -> "A picture is drawing"
@@ -775,10 +777,38 @@ fun Create(
                         fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     modelPicker()
                 }
-                BasicTextField(s.prompt, { s.prompt = it }, Modifier.fillMaxWidth().heightIn(min = 96.dp).holoUnderline().testTag("prompt"), enabled = !s.busy,
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = if (p.holo) 16.sp else 17.sp, lineHeight = if (p.holo) 23.sp else 26.sp,
-                        color = p.text, fontFamily = if (p.holo) FontFamily.SansSerif else PaperFont),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(p.accent))
+                val promptStyle = androidx.compose.ui.text.TextStyle(
+                    fontSize = if (p.holo) 16.sp else 17.sp,
+                    lineHeight = if (p.holo) 23.sp else 26.sp,
+                    color = p.text,
+                    fontFamily = if (p.holo) FontFamily.SansSerif else PaperFont,
+                )
+                Row(Modifier.fillMaxWidth().holoUnderline(), verticalAlignment = Alignment.Top) {
+                    Box(Modifier.weight(1f)) {
+                        if (s.prompt.isEmpty()) Text(
+                            if (wan) "Describe how the picture moves…"
+                            else if (fibo || takesPicture(s.model, !qwenSmall && !qwenGpu) && s.edit != null) "Describe what to change…"
+                            else "Describe what to draw…",
+                            style = promptStyle.copy(color = p.muted),
+                        )
+                        BasicTextField(
+                            s.prompt, { s.prompt = it },
+                            Modifier.fillMaxWidth().heightIn(min = 96.dp).testTag("prompt"),
+                            enabled = !s.busy,
+                            textStyle = promptStyle,
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(p.accent),
+                        )
+                    }
+                    if (s.prompt.isNotEmpty()) {
+                        IconButton(
+                            onClick = { s.prompt = "" },
+                            enabled = !s.busy,
+                            modifier = Modifier.size(36.dp).testTag("prompt-clear"),
+                        ) {
+                            Icon(AppIcons.Close, "Clear prompt", Modifier.size(18.dp), tint = if (s.busy) p.line else p.muted)
+                        }
+                    }
+                }
                 val gSpec = remember(s.model, installed, s.edit != null) { guidanceSpec(s.model, GpuEngine.usesGpu(ctx, s.model), s.edit != null) }
                 if (gSpec != null) {
                     Text("Negative prompt", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

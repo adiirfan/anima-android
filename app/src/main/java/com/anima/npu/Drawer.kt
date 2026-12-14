@@ -60,7 +60,8 @@ object Drawer {
         val plan = DrawSettings.plan(ctx, j, w, h)
         if (plan.sigmas != null && DrawSettings.fixedSteps(ctx, j.model))
             error("This Krea download only has its own 8 steps: update Krea on the models page to change steps or the schedule")
-        val ai = { Engine.setSampling(plan.sampler, plan.sigmas, plan.erFirst) }   // just before an AI-chip drawing
+        // just before an AI-chip drawing; a Stop pressed while the prompt was read ends it here
+        val ai = { DrawStop.check(); Engine.setSampling(plan.sampler, plan.sigmas, plan.erFirst) }
         // the job's guidance for a model that reads its negative prompt as token ids, just before its drawing
         val guide = { job: Job, tokens: (String) -> IntArray ->
             val g = resolvedGuidance(job.model, job.guidance)

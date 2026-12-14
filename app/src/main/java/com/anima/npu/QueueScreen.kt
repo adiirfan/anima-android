@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -155,7 +156,8 @@ fun QueueScreen(onOpen: (Gallery.Entry) -> Unit, onBack: () -> Unit) {
             JobState.DONE -> Pill("Open") {
                 j.resultUri?.let { u -> onOpen(Gallery.Entry(android.net.Uri.parse(u), j.prompt, j.seed, j.steps, j.ms, j.width, 0, j.height)) }
             }
-            JobState.DRAWING -> {}
+            JobState.DRAWING -> TextButton(onClick = { QueueService.stop(j.id) }, modifier = Modifier.testTag("job-stop")) {
+                Text("Stop", color = p.muted) }
         }
     }
     @Composable fun DrawingCard(j: Job, big: Boolean) = PaperCard(Modifier.fillMaxWidth(), padding = PaddingValues(14.dp)) {
