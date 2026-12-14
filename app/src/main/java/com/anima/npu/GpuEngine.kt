@@ -28,6 +28,19 @@ object GpuEngine {
     fun mossReady(ctx: Context) = program(ctx).isFile &&
         File(weightsDir(ctx), "moss_q8.gguf").isFile && File(weightsDir(ctx), "tae_f2.gguf").isFile
 
+    /** MOSS Base's graphics-chip download: the same engine as MOSS-Image, its own drawing file, schedule and guide.txt. */
+    fun mossBaseDir(ctx: Context): File = ModelStore.MOSS_BASE.gpu!!.modelDir(ctx)
+    fun mossBaseReady(ctx: Context) = program(ctx).isFile &&
+        File(mossBaseDir(ctx), "moss_q8.gguf").isFile && File(mossBaseDir(ctx), "tae_f2.gguf").isFile
+    fun useForMossBase(ctx: Context) = ModelStore.MOSS_BASE.runsOnGpu(ctx) && mossBaseReady(ctx)
+
+    /** A download's guide.txt ("slg <block> <noise level>") as the engine's skip-layer switch; nothing without one. */
+    internal fun slgEnv(guide: String?): Map<String, String> {
+        val p = guide?.trim()?.split(Regex("\\s+")) ?: return emptyMap()
+        if (p.size != 3 || p[0] != "slg" || p[1].toIntOrNull() == null || p[2].toFloatOrNull() == null) return emptyMap()
+        return mapOf("SLG" to "${p[1]} ${p[2]}")
+    }
+
     /** Draw MOSS on the graphics chip: picked on the models page, or the phone has no AI chip the app supports. */
     fun useForMoss(ctx: Context) = ModelStore.MOSS.runsOnGpu(ctx) && mossReady(ctx)
 
@@ -174,12 +187,12 @@ object GpuEngine {
     }
 
     /** 768 x 768 ARGB pixels. [cond]: the reader's rows (rows x 4096); with guidance [g] above 1, [unc] is the negative
-     *  prompt's. Progress counts the 8 steps. */
+     *  prompt's. [wdir]: MOSS-Image's download, or MOSS Base's (mossBaseDir). Progress counts the steps. */
     fun mossGenerate(ctx: Context, cond: FloatArray, seed: Long, plan: Sampling.Plan, progress: Progress,
-                     loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, unc: FloatArray? = null): IntArray {
+                     loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, unc: FloatArray? = null,
+                     wdir: File = weightsDir(ctx)): IntArray {
         val S = 768; val h = S / 16; val w = S / 16; val C = 128; val ctxW = 4096
-        val wdir = weightsDir(ctx)
-        val sigmas = File(weightsDir(ctx), "sigmas.txt").takeIf { it.isFile }?.readText()
+        val sigmas = File(wdir, "sigmas.txt").takeIf { it.isFile }?.readText()
             ?.split(Regex("\\s+"))?.mapNotNull { it.toFloatOrNull() }?.filter { it > 0f && it <= 1f }
             ?.takeIf { it.isNotEmpty() } ?: listOf(1.0f, 0.968f, 0.926f, 0.871f, 0.791f, 0.671f, 0.463f, 0.024f)
         val nc = cond.size / ctxW
@@ -197,7 +210,8 @@ object GpuEngine {
         val home = home(ctx)
         val step = Regex("^draw step (\\d+):")
         draw(ctx, listOf(File(wdir, "moss_q8.gguf").absolutePath, work.absolutePath), mapOf("DRAW" to "1") + samplerEnv(plan) +
-            Loras.engineEnv("moss", loras, work) + guidanceEnv(if (guided) g else 1f),
+            Loras.engineEnv("moss", loras, work) + guidanceEnv(if (guided) g else 1f) +
+                (if (guided) slgEnv(File(wdir, "guide.txt").takeIf { it.isFile }?.readText()) else emptyMap()),
             mapOf("STREAM" to "1", "TUNEFILE" to File(home, "moss.tune").absolutePath), 0, { progress.onStep(0, total) }) { l ->
             step.find(l)?.let { progress.onStep(it.groupValues[1].toInt() + 1, total) }
         }
@@ -320,7 +334,8 @@ object GpuEngine {
     /** Whether model [id] draws on the graphics chip now (chosen there and its files are in place). */
     fun usesGpu(ctx: Context, id: String) = when (id) {
         "anima" -> useForAnima(ctx); "klein" -> useForKlein(ctx); "krea" -> useForKrea(ctx); "qwen" -> useForQwen(ctx)
-        "fibo" -> useForFibo(ctx); "moss" -> useForMoss(ctx); "wan" -> useForWan(ctx); else -> false
+        "fibo" -> useForFibo(ctx); "moss" -> useForMoss(ctx); "moss-base" -> useForMossBase(ctx); "wan" -> useForWan(ctx)
+        else -> false
     }
 
     /**

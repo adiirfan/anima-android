@@ -100,16 +100,18 @@ object Drawer {
         }
         val px = when (j.model) {
             "moss", "moss-base" -> {
-                // MOSS Base is AI-chip only for now; MOSS-Image may run on the graphics chip, with the same guidance
-                val gpu = j.model == "moss" && GpuEngine.useForMoss(ctx)
-                val store = if (j.model == "moss") ModelStore.MOSS else ModelStore.MOSS_BASE
+                // either may draw on the graphics chip, with the same guidance as on the AI chip
+                val base = j.model == "moss-base"
+                val gpu = if (base) GpuEngine.useForMossBase(ctx) else GpuEngine.useForMoss(ctx)
+                val store = if (base) ModelStore.MOSS_BASE else ModelStore.MOSS
                 val g = resolvedGuidance(j.model, j.guidance)
-                // the graphics-chip build carries its own copy of the reader; MOSS Base may borrow MOSS-Image's
-                val (cond, unc) = MossReader.read(ctx, if (gpu) ModelStore.MOSS.gpu!! else store, j.prompt,
+                // each download lists the reader; one copy is kept and the others borrow it (SharedFiles)
+                val (cond, unc) = MossReader.read(ctx, if (gpu) store.gpu!! else store, j.prompt,
                     MossReader.secondPrompt(g, j.negative), aiChip = Chip.supported)
                 if (gpu) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
-                    GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras, g, unc)
+                    GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras, g, unc,
+                        if (base) GpuEngine.mossBaseDir(ctx) else GpuEngine.weightsDir(ctx))
                 } else { ai(); npuModelLoras(ctx, j.model, loras); Engine.mossGenerate(cond, unc, j.seed, g, p) }
             }
             "ideogram" -> {   // AI chip only; a picture to edit is optional

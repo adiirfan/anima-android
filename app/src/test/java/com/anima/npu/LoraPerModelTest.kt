@@ -39,8 +39,15 @@ class LoraPerModelTest {
     }
 
     @Test fun aModelWithoutAGraphicsChipBuildIsNotSentThere() {
-        // MOSS Base has only AI-chip downloads: the 8 Elite one has no LoRA slots, and there is no graphics chip to switch to
-        assertEquals("This MOSS Base download has no room for LoRAs", Loras.refusal("moss-base", onGpu = false))
+        // Ideogram has only AI-chip downloads so far: without LoRA slots there is no graphics chip to switch to
+        assertEquals("This Ideogram 4.6 download has no room for LoRAs", Loras.refusal("ideogram", onGpu = false))
+        assertNull(Loras.refusal("ideogram", onGpu = false, npuSlots = true))
+    }
+
+    // MOSS Base draws on the graphics chip too, with MOSS's LoRAs, as MOSS does
+    @Test fun mossBaseTakesLorasOnTheGraphicsChip() {
+        assertNull(Loras.refusal("moss-base", onGpu = true))
+        assertEquals("LoRAs need MOSS Base on the graphics chip: switch it on the models page", Loras.refusal("moss-base", onGpu = false))
         assertNull(Loras.refusal("moss-base", onGpu = false, npuSlots = true))
     }
 }

@@ -23,4 +23,17 @@ class GpuGuidanceRowsTest {
         assertEquals(emptyMap<String, String>(), GpuEngine.guidanceEnv(1f))
         assertEquals(mapOf("GUIDANCE" to "3.5"), GpuEngine.guidanceEnv(3.5f))
     }
+
+    // MOSS Base's download says which block its negative pass leaves out early on (guide.txt "slg <block> <level>")
+    @Test fun slgFromTheGuideFile() {
+        assertEquals(mapOf("SLG" to "22 0.833333"), GpuEngine.slgEnv("slg 22 0.833333\n"))
+        assertEquals(emptyMap<String, String>(), GpuEngine.slgEnv(null))
+        assertEquals(emptyMap<String, String>(), GpuEngine.slgEnv("something else"))
+    }
+
+    // MOSS Base has a graphics-chip download of its own
+    @Test fun mossBaseHasAGraphicsChipBuild() {
+        assertEquals("moss-base-gpu", ModelStore.MOSS_BASE.gpu?.id)
+        assertEquals(true, ModelStore.MOSS_BASE.gpu?.pageUrl?.endsWith("/moss-base-gpu"))
+    }
 }

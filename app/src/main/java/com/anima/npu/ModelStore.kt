@@ -129,7 +129,8 @@ class ModelStore(
         val MOSS_BASE = ModelStore(
             "moss-base", "MOSS Base",
             "MOSS-Image Base is released under the Apache 2.0 licence.",
-            "$HF/moss-base-qnn-8elite/resolve/main/manifest.json", "$HF/moss-base-qnn-8elite-gen5/resolve/main/manifest.json", "moss-base/")
+            "$HF/moss-base-qnn-8elite/resolve/main/manifest.json", "$HF/moss-base-qnn-8elite-gen5/resolve/main/manifest.json", "moss-base/",
+            "$HF/moss-base-gpu/resolve/main/manifest2.json")   // the same engine and layout as MOSS-Image's
         val IDEOGRAM = ModelStore(
             "ideogram", "Ideogram 4.6",
             "Ideogram 4.6 dev is released by Ideogram under the Ideogram Model License: non-commercial use only.",

@@ -49,7 +49,7 @@ class LayerSpec(val path: String, val count: Int, val inputs: Int, val outputs: 
 /**
  * One drawing model's LoRA layers. [id]: the app's model id; [headDim]: for Perm.Heads; [title]: as the app names it;
  * [checked]: its engines' LoRA results were checked against the reference (the desktop check of the plan).
- * [gpuBuild]: the model has a graphics-chip build to switch to (MOSS Base has only AI-chip downloads).
+ * [gpuBuild]: the model has a graphics-chip build to switch to (Ideogram has only AI-chip downloads).
  */
 class ModelSpec(val id: String, val headDim: Int, val layers: List<LayerSpec>, val title: String = id, val checked: Boolean = false,
                 val gpuBuild: Boolean = true) {
@@ -160,7 +160,7 @@ object LoraModels {
         l("layers.{i}.proj.ffn_down", 42, 8192, 3072, Target("b{i}.down", 0)),
     ), "MOSS-Image", checked = true)
     // MOSS Base: the same model shape as MOSS-Image (its LoRAs fit both)
-    val MOSS_BASE = ModelSpec("moss-base", MOSS.headDim, MOSS.layers, "MOSS Base", checked = true, gpuBuild = false)
+    val MOSS_BASE = ModelSpec("moss-base", MOSS.headDim, MOSS.layers, "MOSS Base", checked = true)
 
     // Ideogram 4.6 dev: AI chip only, so no graphics-engine targets; the download's lora_slots.json maps these paths
     // onto its blocks (ideogram_slots.py). ComfyUI / ai-toolkit LoRAs name the fused qkv and o; diffusers LoRAs name
