@@ -53,8 +53,9 @@ class LayerSpec(val path: String, val count: Int, val inputs: Int, val outputs: 
  */
 class ModelSpec(val id: String, val headDim: Int, val layers: List<LayerSpec>, val title: String = id, val checked: Boolean = false,
                 val gpuBuild: Boolean = true) {
-    /** LoRAs can be drawn with on the graphics chip: every layer has its place in the engines, and it was checked. */
-    val ready get() = checked && layers.isNotEmpty() && layers.all { it.targets.isNotEmpty() }
+    /** LoRAs can be drawn with: checked, and on a model with a graphics-chip build every layer has its place in the
+     *  graphics engines (an AI-chip-only model maps its layers in its download's lora_slots.json instead). */
+    val ready get() = checked && layers.isNotEmpty() && (!gpuBuild || layers.all { it.targets.isNotEmpty() })
 }
 
 /**
@@ -161,8 +162,23 @@ object LoraModels {
     // MOSS Base: the same model shape as MOSS-Image (its LoRAs fit both)
     val MOSS_BASE = ModelSpec("moss-base", MOSS.headDim, MOSS.layers, "MOSS Base", checked = true, gpuBuild = false)
 
+    // Ideogram 4.6 dev: AI chip only, so no graphics-engine targets; the download's lora_slots.json maps these paths
+    // onto its blocks (ideogram_slots.py). ComfyUI / ai-toolkit LoRAs name the fused qkv and o; diffusers LoRAs name
+    // q / k / v and to_out.0 apart. LoRAs also change the time-step layer (adaln_modulation).
+    val IDEOGRAM = ModelSpec("ideogram", 256, listOf(
+        l("layers.{i}.attention.qkv", 34, 4608, 13824),
+        LayerSpec("layers.{i}.attention.q", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_q")),
+        LayerSpec("layers.{i}.attention.k", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_k")),
+        LayerSpec("layers.{i}.attention.v", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_v")),
+        LayerSpec("layers.{i}.attention.o", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_out.0")),
+        l("layers.{i}.feed_forward.w1", 34, 4608, 12288),
+        l("layers.{i}.feed_forward.w3", 34, 4608, 12288),
+        l("layers.{i}.feed_forward.w2", 34, 12288, 4608),
+        l("layers.{i}.adaln_modulation", 34, 512, 18432),
+    ), "Ideogram 4.6", checked = true, gpuBuild = false)
+
     /** In the app's model order (createChoices). Noct Q is Qwen with other drawing files: it shares Qwen's LoRAs. */
-    val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, WAN)
+    val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, WAN, IDEOGRAM)
 
     fun byId(id: String): ModelSpec? = ALL.firstOrNull { it.id == id }
 }

@@ -45,6 +45,8 @@ private:
     Shm& buf(const std::string& key, size_t bytes, std::string* err);
     // points every tensor of g at its buffer: block k's "x" / "x_out" at the stream buffers, the rest by name
     bool bindGraph(QnnCtx& c, QnnCtx::Graph& g, int block, std::string* err);
+    // Before block [k] runs: its LoRA slots into the shared "la" / "lb" buffers, or empty slots when no LoRA is set.
+    bool fillLora(const QnnCtx::Graph& g, int k, std::string* err);
     bool runFile(const std::string& file, const std::string& graph, std::string* err);
     void dump(const char* name, const float* v, size_t n) const;
     std::string dir_;
@@ -52,4 +54,5 @@ private:
     std::map<std::string, Shm> bufs_;
     std::vector<float> norm_, time_, scale_, shift_;
     bool ready_ = false;
+    bool loraDirty_ = false;   // the shared LoRA buffers hold a LoRA (to be emptied before a drawing without one)
 };

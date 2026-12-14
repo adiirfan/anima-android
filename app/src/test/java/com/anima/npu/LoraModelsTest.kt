@@ -58,6 +58,7 @@ class LoraModelsTest {
             "krea" to ("transformer_blocks.2.attn.to_k" to (6144 to 1536)),
             "fibo" to ("layers.5.attention.qkv" to (3584 to 10752)),
             "moss" to ("lora_unet_layers_7_proj_o" to (3072 to 3072)),
+            "ideogram" to ("diffusion_model.layers.3.attention.qkv" to (4608 to 13824)),
         )
         for ((model, c) in cases) {
             val (name, io) = c
@@ -67,6 +68,36 @@ class LoraModelsTest {
                 (if (kohya) "$name.lora_up.weight" else "$name.lora_B.weight") to (listOf(io.second, 2) to FloatArray(2 * io.second))))
             assertEquals(name, model, Lora.detect(f).first.id)
         }
+    }
+
+    @Test fun detectFindsIdeogramInBothNamings() {
+        // ComfyUI / ai-toolkit names, and diffusers names (q / k / v and to_out.0 apart), and the time-step layer
+        for ((name, io) in listOf("diffusion_model.layers.0.attention.o" to (4608 to 4608),
+                "diffusion_model.layers.33.feed_forward.w2" to (12288 to 4608),
+                "diffusion_model.layers.5.adaln_modulation" to (512 to 18432),
+                "transformer.layers.2.attention.to_q" to (4608 to 4608),
+                "transformer.layers.2.attention.to_out.0" to (4608 to 4608))) {
+            val f = safetensors(mapOf("$name.lora_A.weight" to (listOf(2, io.first) to FloatArray(2 * io.first)),
+                "$name.lora_B.weight" to (listOf(io.second, 2) to FloatArray(2 * io.second))))
+            assertEquals(name, "ideogram", Lora.detect(f).first.id)
+        }
+    }
+
+    @Test fun ideogramToQLandsInTheQSlot() {
+        val dir = java.nio.file.Files.createTempDirectory("ideo").toFile().apply { deleteOnExit() }
+        File(dir, "lora_slots.json").writeText("""{"version":2,"rank":4,"prefix":"l","lora_only":true,"pieces":
+            {"b3.bin":[["layers.{i}.attention.qkv",3],["layers.{i}.attention.q",3]]}}""")
+        val down = rnd(2 * 4608, 1); val up = rnd(4608 * 2, 2)
+        val f = safetensors(mapOf("transformer.layers.3.attention.to_q.lora_A.weight" to (listOf(2, 4608) to down),
+            "transformer.layers.3.attention.to_q.lora_B.weight" to (listOf(4608, 2) to up)))
+        val (pieces, bufs) = Lora.packNpuLayout(listOf(Lora.scan(f) to 1.0), Lora.npuLayout(dir)!!, LoraModels.IDEOGRAM)
+        assertEquals(listOf(3), pieces.toList())
+        val a = bufs[0].asShortBuffer(); val b = bufs[1].asShortBuffer()
+        // la: qkv's 4608 rows empty, then q's rows hold down^T; lb: qkv's 13824 columns empty, then q's hold up^T
+        assertEquals(0, a.get(0 * 4 + 0).toInt())
+        assertEquals(Lora.half(down[0]), a.get(4608 * 4 + 0))
+        assertEquals(0, b.get(5).toInt())
+        assertEquals(Lora.half(up[0] * 1f), b.get(13824))
     }
 
     @Test fun detectRefusesAnSdLora() {

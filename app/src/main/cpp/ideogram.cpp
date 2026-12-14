@@ -1,4 +1,5 @@
 #include "ideogram.h"
+#include "npu_lora.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -68,6 +69,30 @@ Ideogram::~Ideogram() { release(); }
 void Ideogram::release() {
     for (auto& b : bufs_) g_rpc.free(b.second.p);
     bufs_.clear();
+    loraDirty_ = false;
+}
+
+// Every block's graph has the same "la" / "lb" inputs (the same layers), bound by name to one shared pair of buffers
+// (bindGraph): refilled here before each block runs instead of a pair per block (rank 128: ~32 MB a block, ~1.1 GB for
+// all 34 on the chip at once).
+bool Ideogram::fillLora(const QnnCtx::Graph& g, int k, std::string* err) {
+    const bool set = npuLorasSet();
+    auto it = g_npuLoras.find(k);
+    if (set && it == g_npuLoras.end()) { *err = "no LoRA slots for drawing block " + std::to_string(k); return false; }
+    for (size_t i = 0; i < g.inNames.size(); i++) {
+        const std::string& n = g.inNames[i];
+        if (!isLoraInput(n)) continue;
+        Shm& s = bufs_[n];
+        if (!set) { if (loraDirty_) memset(s.p, 0, g.inBytes[i]); continue; }
+        const bool a = n == "la";
+        if ((a ? it->second.na : it->second.nb) * 2 != g.inBytes[i]) {
+            *err = "LoRA slots of block " + std::to_string(k) + " have the wrong size (a download of another rank?)";
+            return false;
+        }
+        memcpy(s.p, a ? it->second.a : it->second.b, g.inBytes[i]);
+    }
+    loraDirty_ = set;
+    return true;
 }
 
 Shm& Ideogram::buf(const std::string& key, size_t bytes, std::string* err) {
@@ -207,6 +232,12 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
                                     const size_t o = ((size_t)gh * rw + gw) * 512 + (((rc * 2 + pi) * 2 + cc) * 2 + pj) * 32 + c;
                                     ref[o] = (_Float16)((float)rl[p * C + ch] * scale_[ch] + shift_[ch]);
                                 }
+        {   // debugging: the reference latent in the model's format, (2304 rows, 128 channels)
+            std::vector<float> d((size_t)N * C);
+            for (int p = 0; p < N; p++)
+                for (int ch = 0; ch < C; ch++) d[(size_t)p * C + ch] = (float)rl[(size_t)p * C + ch] * scale_[ch] + shift_[ch];
+            dump("ref_lat", d.data(), d.size());
+        }
         for (const char* k : {"eimg", "rlat"}) { auto it = bufs_.find(k); g_rpc.free(it->second.p); bufs_.erase(it); }
     }
     r->msEncode = nowMs() - t0;
@@ -252,6 +283,15 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
     for (auto& v : z) v *= (float)sig[0];
     std::vector<std::string> paths;
     for (int k = 0; k < NB; k++) paths.push_back(dir_ + "/b" + std::to_string(k) + ".bin");
+    // the blocks' graphs: LoRA-only downloads hold just "l" + the plain name (they draw the plain picture with empty
+    // slots); a LoRA set for a download without LoRA graphs is refused here, not mid-drawing
+    std::string pre;
+    {
+        std::string g;
+        if (!npuLoraGraph(paths[0], std::string(1, kind) + std::to_string(S) + "x" + std::to_string(S) + "_0", "Ideogram 4.6", &g, err))
+            return false;
+        if (g[0] == 'l') pre = "l";
+    }
     samp::Hooks hk;
     hk.erSdeFirst = sampling.erFirst;
     hk.noise = [&](std::vector<float>& v) { for (auto& e : v) e = nd(rng); };
@@ -272,7 +312,7 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
         std::vector<std::unique_ptr<QnnCtx>> ctxs(NB);
         std::vector<std::future<bool>> loads(NB);
         std::vector<std::string> errs(NB);
-        auto keep = [kind](const std::string& g) { return !g.empty() && g[0] == kind; };
+        auto keep = [kind, &pre](const std::string& g) { return g.size() > pre.size() && g.compare(0, pre.size(), pre) == 0 && g[pre.size()] == kind; };
         auto start = [&](int k) {
             loads[k] = std::async(std::launch::async, [&, k] {
                 ctxs[k].reset(new QnnCtx());
@@ -282,7 +322,7 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
         int next = 0;
         for (; next < std::min(NB, ahead_); next++) start(next);
         bool ok = true;
-        const std::string gname = std::string(1, kind) + std::to_string(S) + "x" + std::to_string(S) + "_";
+        const std::string gname = pre + std::string(1, kind) + std::to_string(S) + "x" + std::to_string(S) + "_";
         for (int k = 0; k < NB && ok; k++) {
             double tw = nowMs();
             if (!loads[k].get()) { *err = errs[k]; ok = false; break; }
@@ -290,7 +330,7 @@ bool Ideogram::generate(const float* feats, int n, const uint8_t* editRgb, uint6
             if (next < NB) start(next++);
             QnnCtx::Graph* g = ctxs[k]->graph(gname + std::to_string(k));
             if (!g) { *err = paths[k] + " has no graph " + gname + std::to_string(k); ok = false; break; }
-            if (!bindGraph(*ctxs[k], *g, k, err) || !ctxs[k]->exec(*g, err)) ok = false;
+            if (!bindGraph(*ctxs[k], *g, k, err) || !fillLora(*g, k, err) || !ctxs[k]->exec(*g, err)) ok = false;
             if (ok && call == 0 && k == 0) {
                 const Shm& s = bufs_["s1"];
                 std::vector<float> x(s.bytes / 2);

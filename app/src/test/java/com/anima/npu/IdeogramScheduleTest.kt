@@ -24,6 +24,15 @@ class IdeogramScheduleTest {
     }
 
     @Test
+    fun fourStepsMatchComfyUIForFastStepLoras() {
+        // Ideogram4Scheduler(4, 768, 768): the count fast-step LoRAs such as TurboTime are made for
+        val comfy4 = doubleArrayOf(0.99987662, 0.95121580, 0.81041861, 0.48378834)
+        val s = Sampling.ideogramLevels(4, 768, 768)
+        assertEquals(4, s.size)
+        for (i in s.indices) assertEquals("step $i", comfy4[i], s[i], 1e-6)
+    }
+
+    @Test
     fun ideogramUsesItsOwnScheduleForItsUsualCount() {
         val m = Sampling.model("ideogram", 12, "euler", 768, 768, 12)
         val own = m.own!!(12)
