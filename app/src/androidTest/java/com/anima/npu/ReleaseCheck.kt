@@ -461,25 +461,19 @@ class ReleaseCheck {
         if (device.hasObject(By.desc("Show steps settings"))) need(By.text("Steps, seed and memory"), "the steps row").click()
     }
 
-    // The MOSS models show a negative prompt box and a guidance slider, and the job carries both; a model without
-    // guidance (Anima) shows neither. MOSS on the graphics chip has no guidance yet and is skipped.
+    // Every model shows a negative prompt box and a guidance slider on either chip (Anima checked for both), and the
+    // MOSS models' jobs carry both.
     @Test fun ce_mossGuidanceAndNegative() {
         go("Create")
         if (installed("anima")) {
             pickModel("Anima")
             openStepsPanel()
-            // every model has guidance on the AI chip; the graphics-chip copies have none yet
-            if (GpuEngine.usesGpu(ctx, "anima")) {
-                scrollTo(By.res("steps-slider"), "the steps slider")
-                assertTrue("Anima on the graphics chip shows no negative prompt", !device.hasObject(By.res("negative")))
-                assertTrue("Anima on the graphics chip shows no guidance slider", !device.hasObject(By.res("guidance")))
-            } else {
-                scrollTo(By.res("guidance"), "Anima's guidance slider")
-                scrollTo(By.res("negative"), "Anima's negative prompt box")
-            }
+            val chip = if (GpuEngine.usesGpu(ctx, "anima")) "graphics chip" else "AI chip"
+            scrollTo(By.res("guidance"), "Anima's guidance slider on the $chip")
+            scrollTo(By.res("negative"), "Anima's negative prompt box on the $chip")
         }
         for (id in listOf("moss", "moss-base")) {
-            if (!installed(id) || GpuEngine.usesGpu(ctx, id)) continue
+            if (!installed(id)) continue
             val c = menu.first { it.id == id }
             log("${c.name}: guidance and a negative prompt")
             pickModel(c.name)
@@ -496,7 +490,7 @@ class ReleaseCheck {
             assertEquals("${c.name}: the job's guidance", g, job.guidance, 0.05f)
             assertEquals("${c.name}: the job's negative prompt", "blurry, extra text", job.negative)
             scrollTo(By.text("Usual"), "the Usual button").click()
-            need(By.textStartsWith("Guidance: ${"%.1f".format(guidanceSpec(id, false)!!.usual)}"), "the usual guidance back")
+            need(By.textStartsWith("Guidance: ${"%.1f".format(guidanceSpec(id)!!.usual)}"), "the usual guidance back")
         }
     }
 

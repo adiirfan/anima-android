@@ -63,29 +63,24 @@ class CreateModelsTest {
     }
 
     @Test fun mossGuidanceSpecs() {
-        assertEquals(GuidanceSpec(1f, 2f, 1f), guidanceSpec("moss", onGpu = false))
-        assertEquals(GuidanceSpec(1f, 7f, 3f), guidanceSpec("moss-base", onGpu = false))
+        assertEquals(GuidanceSpec(1f, 2f, 1f), guidanceSpec("moss"))
+        assertEquals(GuidanceSpec(1f, 7f, 3f), guidanceSpec("moss-base"))
     }
 
     // the fast models: off (1) unless raised, up to 4
     @Test fun fastModelsGetGuidanceOffByDefault() {
-        for (m in listOf("anima", "klein", "krea", "qwen", "fibo", "ideogram", "wan")) assertEquals(m, GuidanceSpec(1f, 4f, 1f), guidanceSpec(m, onGpu = false))
+        for (m in listOf("anima", "klein", "krea", "qwen", "fibo", "ideogram", "wan")) assertEquals(m, GuidanceSpec(1f, 4f, 1f), guidanceSpec(m))
     }
 
     // the upscaler draws nothing from a prompt: no control that does nothing
-    @Test fun noGuidanceWhereTheDrawingCannotUseIt() = assertEquals(null, guidanceSpec("upscale", onGpu = false))
+    @Test fun noGuidanceWhereTheDrawingCannotUseIt() = assertEquals(null, guidanceSpec("upscale"))
 
     // a Qwen-Image edit's second pass does not fit in a 12 GB phone's memory (the app was killed on the Fold)
     @Test fun noGuidanceForQwenEdits() {
-        assertEquals(null, guidanceSpec("qwen", onGpu = false, editing = true))
-        assertEquals(GuidanceSpec(1f, 4f, 1f), guidanceSpec("qwen", onGpu = false, editing = false))
-        assertEquals(GuidanceSpec(1f, 4f, 1f), guidanceSpec("klein", onGpu = false, editing = true))
+        assertEquals(null, guidanceSpec("qwen", editing = true))
+        assertEquals(GuidanceSpec(1f, 4f, 1f), guidanceSpec("qwen", editing = false))
+        assertEquals(GuidanceSpec(1f, 4f, 1f), guidanceSpec("klein", editing = true))
     }
-
-    @Test fun kleinGuidanceHiddenOnGpu() = assertEquals(null, guidanceSpec("klein", onGpu = true))
-
-    // the graphics-chip engine has no guidance yet
-    @Test fun guidanceHiddenOnGpu() = assertEquals(null, guidanceSpec("moss", onGpu = true))
 
     @Test fun resolvedGuidanceUsesUsual() {
         assertEquals(3f, resolvedGuidance("moss-base", 0f))

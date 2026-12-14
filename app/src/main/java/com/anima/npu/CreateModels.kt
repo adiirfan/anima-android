@@ -38,11 +38,11 @@ data class GuidanceSpec(val min: Float, val max: Float, val usual: Float)
 /**
  * The guidance slider (and the negative prompt with it) for [model], or null when it has none. The fast models were
  * trained to draw without guidance, so it starts off (1) for them; raised, every step draws twice and pictures burn
- * above about 1.5. [onGpu]: the model draws on the graphics chip, whose engine has no guidance yet. [editing]: a
+ * above about 1.5. Both chips draw it the same way, so the chip plays no part. [editing]: a
  * picture to edit is chosen; a Qwen-Image edit's second pass needs another ~1.8 GB and got the app killed on a 12 GB phone.
  */
-fun guidanceSpec(model: String, onGpu: Boolean, editing: Boolean = false): GuidanceSpec? =
-    if (onGpu || (editing && model == "qwen")) null else when (model) {
+fun guidanceSpec(model: String, editing: Boolean = false): GuidanceSpec? =
+    if (editing && model == "qwen") null else when (model) {
     "moss" -> GuidanceSpec(1f, 2f, 1f)        // the 8-step add-on: off (1.0) unless raised a little
     "moss-base" -> GuidanceSpec(1f, 7f, 3f)   // its makers' usual 3
     in GUIDED_FAST -> GuidanceSpec(1f, 4f, 1f)
@@ -54,4 +54,4 @@ private val GUIDED_FAST = setOf("anima", "klein", "krea", "qwen", "fibo", "ideog
 
 /** The guidance [model] draws with: the job's own ([jobValue] > 0), else the model's usual, else 1 (none). */
 fun resolvedGuidance(model: String, jobValue: Float): Float =
-    if (jobValue > 0f) jobValue else guidanceSpec(model, onGpu = false)?.usual ?: 1f
+    if (jobValue > 0f) jobValue else guidanceSpec(model)?.usual ?: 1f

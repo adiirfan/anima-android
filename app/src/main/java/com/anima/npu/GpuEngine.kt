@@ -160,9 +160,23 @@ object GpuEngine {
         return FloatArray(b.remaining()).also { b.get(it) }
     }
 
-    /** 768 x 768 ARGB pixels. [cond]: the reader's rows (rows x 4096). Progress counts the 8 steps. */
+    /** The engine's guidance switch: above 1, every step also runs the negative prompt (nctx.f32) and mixes the two. */
+    internal fun guidanceEnv(g: Float): Map<String, String> = if (g > 1f) mapOf("GUIDANCE" to "$g") else emptyMap()
+
+    /** Guidance above 1: [read] runs the prompt reader on the negative prompt into a folder of its own; the ctx.f32 it
+     *  writes becomes the engine's nctx.f32 (the negative prompt's rows). */
+    private fun readNegative(work: File, read: (File) -> Unit): File {
+        val nd = File(work, "neg").apply { mkdirs() }
+        read(nd)
+        val n = File(work, "nctx.f32")
+        if (!File(nd, "ctx.f32").renameTo(n)) error("the negative prompt's reader gave no rows")
+        return n
+    }
+
+    /** 768 x 768 ARGB pixels. [cond]: the reader's rows (rows x 4096); with guidance [g] above 1, [unc] is the negative
+     *  prompt's. Progress counts the 8 steps. */
     fun mossGenerate(ctx: Context, cond: FloatArray, seed: Long, plan: Sampling.Plan, progress: Progress,
-                     loras: List<Pair<File, Float>> = emptyList()): IntArray {
+                     loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, unc: FloatArray? = null): IntArray {
         val S = 768; val h = S / 16; val w = S / 16; val C = 128; val ctxW = 4096
         val wdir = weightsDir(ctx)
         val sigmas = File(weightsDir(ctx), "sigmas.txt").takeIf { it.isFile }?.readText()
@@ -172,6 +186,8 @@ object GpuEngine {
         val work = File(ctx.cacheDir, "ugpu_moss").apply { deleteRecursively(); mkdirs() }
         File(work, "info.txt").writeText("$nc $S $S\n")
         writeF32(File(work, "ctx.f32"), cond)
+        val guided = g > 1f && unc != null
+        if (guided) writeF32(File(work, "nctx.f32"), unc!!)
         val rnd = java.util.Random(seed)
         writeF32(File(work, "noise.f32"), FloatArray(h * w * C) { rnd.nextGaussian().toFloat() })
         val sg = levels(plan, sigmas.toFloatArray(), false)
@@ -181,7 +197,7 @@ object GpuEngine {
         val home = home(ctx)
         val step = Regex("^draw step (\\d+):")
         draw(ctx, listOf(File(wdir, "moss_q8.gguf").absolutePath, work.absolutePath), mapOf("DRAW" to "1") + samplerEnv(plan) +
-            Loras.engineEnv("moss", loras, work),
+            Loras.engineEnv("moss", loras, work) + guidanceEnv(if (guided) g else 1f),
             mapOf("STREAM" to "1", "TUNEFILE" to File(home, "moss.tune").absolutePath), 0, { progress.onStep(0, total) }) { l ->
             step.find(l)?.let { progress.onStep(it.groupValues[1].toInt() + 1, total) }
         }
@@ -232,7 +248,7 @@ object GpuEngine {
      * decoder makes the picture. Progress: 0 while reading, then the 4 steps.
      */
     fun fiboGenerate(ctx: Context, instruction: String, seed: Long, edit: IntArray, plan: Sampling.Plan, progress: Progress,
-                     loras: List<Pair<File, Float>> = emptyList()): IntArray {
+                     loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, negative: String = ""): IntArray {
         val S = 768; val h = S / 16; val w = S / 16; val C = 128
         if (edit.size != S * S) error("Fibo edits 768 x 768 pictures")
         val wdir = fiboDir(ctx)
@@ -250,9 +266,14 @@ object GpuEngine {
         File(work, "pic.rgb").writeBytes(rgb)
         File(work, "instr.txt").writeText(instruction.trim())
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8).toString()
-        runProgram(ctx, "libfibotaps.so", listOf(File(wdir, "fibo_reader.gguf").absolutePath,
-            File(wdir, "fibo_reader_mmproj.gguf").absolutePath, File(work, "pic.rgb").absolutePath, "$S", "$S",
-            File(work, "instr.txt").absolutePath, work.absolutePath, threads), emptyMap())
+        val read = { text: File, out: File ->
+            runProgram(ctx, "libfibotaps.so", listOf(File(wdir, "fibo_reader.gguf").absolutePath,
+                File(wdir, "fibo_reader_mmproj.gguf").absolutePath, File(work, "pic.rgb").absolutePath, "$S", "$S",
+                text.absolutePath, out.absolutePath, threads), emptyMap())
+        }
+        read(File(work, "instr.txt"), work)
+        // guidance: the negative prompt read with the same picture
+        if (g > 1f) readNegative(work) { nd -> read(File(nd, "instr.txt").apply { writeText(negative.trim()) }, nd) }
         // 2. the picture's starting rows: the small encoder (picture in [0, 1], a zero 4th channel), packed 2 x 2
         val enc = File(work, "enc").apply { mkdirs() }
         val pic = FloatArray(S * S * 4)
@@ -274,7 +295,7 @@ object GpuEngine {
         writeF32(File(work, "sigmas.f32"), sg)
         val step = Regex("^draw step (\\d+):")
         draw(ctx, listOf(File(wdir, "fibo_q8.gguf").absolutePath, work.absolutePath), mapOf("DRAW" to "1") + samplerEnv(plan) +
-            Loras.engineEnv("fibo", loras, work),
+            Loras.engineEnv("fibo", loras, work) + guidanceEnv(g),
             // both engines read the blocks from storage as they go (Vulkan: about 1 GB in all instead of 5.4), so every
             // phone may try Vulkan
             mapOf("STREAM" to "1", "TUNEFILE" to File(home, "fibo.tune").absolutePath), 0, { progress.onStep(0, total) }) { l ->
@@ -308,7 +329,8 @@ object GpuEngine {
      * decoder makes the picture. Progress: 0 while reading, then the steps.
      */
     fun animaGenerate(ctx: Context, qwen: IntArray, t5: IntArray, t5w: FloatArray, seed: Long, plan: Sampling.Plan, width: Int,
-                      height: Int, progress: Progress, loras: List<Pair<File, Float>> = emptyList()): IntArray {
+                      height: Int, progress: Progress, loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f,
+                      negative: Tokens.Result? = null): IntArray {
         val hp = height / 16; val wp = width / 16
         val wdir = animaDir(ctx)
         val steps = plan.steps
@@ -318,12 +340,17 @@ object GpuEngine {
         fun ints(f: File, a: IntArray) {
             val b = ByteBuffer.allocate(a.size * 4).order(ByteOrder.LITTLE_ENDIAN); b.asIntBuffer().put(a); f.writeBytes(b.array())
         }
-        ints(File(work, "qwen.i32"), qwen); ints(File(work, "t5.i32"), t5)
-        writeF32(File(work, "t5w.f32"), if (t5w.size == t5.size) t5w else FloatArray(t5.size) { 1f })
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8).toString()
-        runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "anima_reader.gguf").absolutePath, File(work, "qwen.i32").absolutePath,
-            work.absolutePath, threads, "anima", File(wdir, "anima_adapter.gguf").absolutePath,
-            File(work, "t5.i32").absolutePath, File(work, "t5w.f32").absolutePath), emptyMap())
+        val read = { d: File, qwen: IntArray, t5: IntArray, t5w: FloatArray ->
+            ints(File(d, "qwen.i32"), qwen); ints(File(d, "t5.i32"), t5)
+            writeF32(File(d, "t5w.f32"), if (t5w.size == t5.size) t5w else FloatArray(t5.size) { 1f })
+            runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "anima_reader.gguf").absolutePath, File(d, "qwen.i32").absolutePath,
+                d.absolutePath, threads, "anima", File(wdir, "anima_adapter.gguf").absolutePath,
+                File(d, "t5.i32").absolutePath, File(d, "t5w.f32").absolutePath), emptyMap())
+        }
+        read(work, qwen, t5, t5w)
+        val guided = g > 1f && negative != null
+        if (guided) readNegative(work) { nd -> read(nd, negative!!.qwen, negative.t5, negative.t5Weights) }
         // the noise latent (16, 2hp, 2wp) as patches: 'c (h m) (w n) -> (h w) (c m n)' with a zero 17th channel
         val rnd = java.util.Random(seed)
         val lat = FloatArray(16 * 4 * hp * wp) { rnd.nextGaussian().toFloat() }
@@ -338,7 +365,7 @@ object GpuEngine {
         // chips without fast 8-bit maths (Android 9 era) get each layer turned into 16-bit as it runs: the engine decides
         // LoRAs: the engine adds them while it draws (Loras.engineEnv)
         draw(ctx, args, mapOf("DRAW" to "$steps", "CEN" to File(wdir, "anima_q8.cen").absolutePath) + samplerEnv(plan) +
-            Loras.engineEnv("anima", loras, work),
+            Loras.engineEnv("anima", loras, work) + guidanceEnv(if (guided) g else 1f),
             mapOf("TUNEFILE" to File(home, "anima.tune").absolutePath) + streamBelow(ctx, 10), 10, { progress.onStep(0, steps) }, onLine)
         // patches -> (2hp, 2wp, 16), channels innermost, for the small decoder
         val z = readF32(File(work, "draw.f32"))
@@ -386,6 +413,13 @@ object GpuEngine {
 
     /** One rotation row: axis 0 reference index, 1 row, 2 column, 3 prompt index; 16 frequencies each, theta 2000.
      *  Engine order: P = [cos | cos], Q = [-sin | sin] over the 64 pairs. */
+    /** Klein's padding rows after [ni] picture rows and prompt [lt], and how many prompt rows get positions: the rows
+     *  hold the longer of the prompt and a negative prompt of [ltn] rows (0: none), padded to a multiple of 8. */
+    internal fun kleinPromptRows(ni: Int, lt: Int, ltn: Int): Pair<Int, Int> {
+        val rows = maxOf(lt, ltn)
+        return Pair((ni + rows + 7) / 8 * 8 - ni - lt, rows)
+    }
+
     private fun kleinRope(P: FloatArray, Q: FloatArray, row: Int, id: DoubleArray) {
         for (a in 0 until 4) for (i in 0 until 16) {
             val ang = id[a] * Math.pow(2000.0, -(2.0 * i) / 32.0)
@@ -401,7 +435,8 @@ object GpuEngine {
      * Flux 2 encoder turns that picture into extra rows the drawing looks at. Progress: 0 while reading, then the steps.
      */
     fun kleinGenerate(ctx: Context, ids: IntArray, seed: Long, plan: Sampling.Plan, width: Int, height: Int, edit: IntArray?,
-                      progress: Progress, loras: List<Pair<File, Float>> = emptyList()): IntArray {
+                      progress: Progress, loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f,
+                      negIds: IntArray? = null): IntArray {
         val h = height / 16; val w = width / 16; val Li = h * w; val C = 128
         if (edit != null && edit.size != width * height) error("the picture to edit has the wrong size")
         val wdir = kleinDir(ctx)
@@ -410,12 +445,17 @@ object GpuEngine {
         val work = File(ctx.cacheDir, "ugpu_klein").apply { deleteRecursively(); mkdirs() }
         val home = home(ctx)
         // 1. the reader
-        val ib = ByteBuffer.allocate(ids.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        ib.asIntBuffer().put(ids)
-        File(work, "ids.i32").writeBytes(ib.array())
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8).toString()
-        runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "klein_reader.gguf").absolutePath,
-            File(work, "ids.i32").absolutePath, work.absolutePath, threads, "klein"), emptyMap())
+        val read = { d: File, ids: IntArray ->
+            val ib = ByteBuffer.allocate(ids.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            ib.asIntBuffer().put(ids)
+            File(d, "ids.i32").writeBytes(ib.array())
+            runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "klein_reader.gguf").absolutePath,
+                File(d, "ids.i32").absolutePath, d.absolutePath, threads, "klein"), emptyMap())
+        }
+        read(work, ids)
+        val guided = g > 1f && negIds != null
+        if (guided) readNegative(work) { nd -> read(nd, negIds!!) }
         // 2. the picture to edit: small encoder (picture in [0, 1], a zero 4th channel), packed 2 x 2 like the drawing
         val Lr = if (edit != null) Li else 0
         if (edit != null) {
@@ -436,12 +476,12 @@ object GpuEngine {
         }
         // 3. positions, noise, schedule
         val Ni = Li + Lr; val Lt = ids.size
-        val Lp = (Ni + Lt + 7) / 8 * 8 - Ni - Lt
+        val (Lp, rows) = kleinPromptRows(Ni, Lt, if (guided) negIds!!.size else 0)
         val N = Ni + Lt + Lp
         val P = FloatArray(N * 128) { 1f }; val Q = FloatArray(N * 128)
         for (r in 0 until (if (edit != null) 2 else 1)) for (y in 0 until h) for (x in 0 until w)
             kleinRope(P, Q, r * Li + y * w + x, doubleArrayOf(if (r == 1) 10.0 else 0.0, y.toDouble(), x.toDouble(), 0.0))
-        for (t in 0 until Lt) kleinRope(P, Q, Ni + t, doubleArrayOf(0.0, 0.0, 0.0, t.toDouble()))
+        for (t in 0 until rows) kleinRope(P, Q, Ni + t, doubleArrayOf(0.0, 0.0, 0.0, t.toDouble()))
         writeF32(File(work, "rope_P.f32"), P); writeF32(File(work, "rope_Q.f32"), Q)
         writeF32(File(work, "sigmas.f32"), levels(plan, kleinSigmas(steps, Li), true))
         val rnd = java.util.Random(seed)
@@ -452,7 +492,7 @@ object GpuEngine {
         // 4. the drawing, then the small decoder
         val step = Regex("^draw step (\\d+):")
         draw(ctx, listOf(File(wdir, "klein_q8.gguf").absolutePath, work.absolutePath), mapOf("DRAW" to "1") + samplerEnv(plan) +
-            Loras.engineEnv("klein", loras, work),
+            Loras.engineEnv("klein", loras, work) + guidanceEnv(if (guided) g else 1f),
             mapOf("TUNEFILE" to File(home, "klein.tune").absolutePath) + streamBelow(ctx, 14), 0, { progress.onStep(0, steps) }) { l ->
             step.find(l)?.let { progress.onStep(it.groupValues[1].toInt() + 1, steps) }
         }
@@ -493,7 +533,7 @@ object GpuEngine {
      * 8 fixed steps (4-bit blocks streamed from storage: 7.8 GB), then the small Wan 2.1 decoder.
      */
     fun kreaGenerate(ctx: Context, ids: IntArray, seed: Long, width: Int, height: Int, plan: Sampling.Plan, progress: Progress,
-                     loras: List<Pair<File, Float>> = emptyList()): IntArray {
+                     loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, negIds: IntArray? = null): IntArray {
         val lh = height / 8; val lw = width / 8; val Ni = (lh / 2) * (lw / 2)
         val sg = levels(plan, KREA_SIGMAS, true)
         val steps = sg.size - 1
@@ -505,13 +545,22 @@ object GpuEngine {
         val work = File(ctx.cacheDir, "ugpu_krea").apply { deleteRecursively(); mkdirs() }
         val home = home(ctx)
         // 1. the reader: ctx.f32 = the kept rows x 12 tapped layers
-        val ib = ByteBuffer.allocate(ids.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        ib.asIntBuffer().put(ids)
-        File(work, "ids.i32").writeBytes(ib.array())
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8).toString()
-        runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "krea_reader.gguf").absolutePath,
-            File(work, "ids.i32").absolutePath, work.absolutePath, threads, "krea", KREA_DROP.toString()), emptyMap())
-        if (File(work, "ctx.f32").length() != Lt * 12L * 2560 * 4) error("prompt reader gave the wrong number of rows")
+        val read = { d: File, ids: IntArray ->
+            val ib = ByteBuffer.allocate(ids.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            ib.asIntBuffer().put(ids)
+            File(d, "ids.i32").writeBytes(ib.array())
+            runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "krea_reader.gguf").absolutePath,
+                File(d, "ids.i32").absolutePath, d.absolutePath, threads, "krea", KREA_DROP.toString()), emptyMap())
+            if (File(d, "ctx.f32").length() != (ids.size - KREA_DROP) * 12L * 2560 * 4) error("prompt reader gave the wrong number of rows")
+        }
+        read(work, ids)
+        // guidance: the engine makes room for a longer negative prompt itself
+        val guided = g > 1f && negIds != null
+        if (guided) {
+            if (negIds!!.size - KREA_DROP < 1 || negIds.size > 512) error("negative prompt is not in Krea's template, or too long")
+            readNegative(work) { nd -> read(nd, negIds) }
+        }
         // 2. noise (16 x h x w, the model's latent space) and the fixed schedule
         val rnd = java.util.Random(seed)
         writeF32(File(work, "noise.f32"), FloatArray(16 * lh * lw) { rnd.nextGaussian().toFloat() })
@@ -521,7 +570,7 @@ object GpuEngine {
         val step = Regex("^draw step (\\d+):")
         // Vulkan reads the blocks from storage as it goes, OpenCL with STREAM=1: neither needs a big phone
         draw(ctx, listOf(File(wdir, "krea_q4.gguf").absolutePath, work.absolutePath), mapOf("DRAW" to "1") + samplerEnv(plan) +
-            Loras.engineEnv("krea", loras, work),
+            Loras.engineEnv("krea", loras, work) + guidanceEnv(if (guided) g else 1f),
             mapOf("STREAM" to "1", "TUNEFILE" to File(home, "krea.tune").absolutePath), 0, { progress.onStep(0, steps) }) { l ->
             step.find(l)?.let { progress.onStep(it.groupValues[1].toInt() + 1, steps) }
         }
@@ -558,32 +607,46 @@ object GpuEngine {
      * final norm; the drawing sees the rows from the user turn on (the system turn dropped, as the AI-chip route).
      */
     fun qwenGenerate(ctx: Context, ids: IntArray, seed: Long, width: Int, height: Int, plan: Sampling.Plan, progress: Progress,
-                     loras: List<Pair<File, Float>> = emptyList()): IntArray {
+                     loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, negIds: IntArray? = null): IntArray {
         val h = height / 16; val w = width / 16; val Ni = h * w; val C = 64; val D = 4096
         val sg = levels(plan, QWEN_SIGMAS, false)
         val steps = sg.size
         val wdir = qwenDir(ctx)
         progress.onStep(0, steps)
-        var s0 = -1; var seen = 0   // the user turn starts at the second <|im_start|>
-        for (i in ids.indices) if (ids[i] == 151644 && ++seen == 2) { s0 = i; break }
+        // the user turn starts at the second <|im_start|>
+        fun userStart(ids: IntArray): Int { var seen = 0; for (i in ids.indices) if (ids[i] == 151644 && ++seen == 2) return i; return -1 }
+        val s0 = userStart(ids)
         if (s0 < 0) error("prompt is not in the chat template")
         val nc = ids.size - s0
         if (nc > QWEN_ROWS) error("prompt longer than ${QWEN_ROWS - 6} words")
+        val guided = g > 1f && negIds != null
+        val s0n = if (guided) userStart(negIds!!) else 0
+        if (s0n < 0) error("negative prompt is not in the chat template")
+        if (guided && negIds!!.size - s0n > QWEN_ROWS) error("negative prompt longer than ${QWEN_ROWS - 6} words")
         val work = File(ctx.cacheDir, "ugpu_qwen").apply { deleteRecursively(); mkdirs() }
         val home = home(ctx)
         // 1. the reader
-        val ib = ByteBuffer.allocate(ids.size * 4).order(ByteOrder.LITTLE_ENDIAN)
-        ib.asIntBuffer().put(ids)
-        File(work, "ids.i32").writeBytes(ib.array())
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 8).toString()
-        runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "qimg_reader.gguf").absolutePath,
-            File(work, "ids.i32").absolutePath, work.absolutePath, threads, "qimg"), emptyMap())
-        val hid = readF32(File(work, "hidden.f32"))
-        if (hid.size != ids.size * D) error("prompt reader gave ${hid.size} numbers, not ${ids.size * D}")
-        val c = FloatArray(QWEN_ROWS * D)
-        System.arraycopy(hid, s0 * D, c, 0, nc * D)
-        writeF32(File(work, "ctx.f32"), c)
-        File(work, "hidden.f32").delete()
+        // the reader on [ids] into [d]; the user turn's rows (from [s0]), zero rows up to QWEN_ROWS, into [out]
+        val read = { d: File, ids: IntArray, s0: Int, out: File ->
+            val ib = ByteBuffer.allocate(ids.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            ib.asIntBuffer().put(ids)
+            File(d, "ids.i32").writeBytes(ib.array())
+            runProgram(ctx, "libtexttaps.so", listOf(File(wdir, "qimg_reader.gguf").absolutePath,
+                File(d, "ids.i32").absolutePath, d.absolutePath, threads, "qimg"), emptyMap())
+            val hid = readF32(File(d, "hidden.f32"))
+            if (hid.size != ids.size * D) error("prompt reader gave ${hid.size} numbers, not ${ids.size * D}")
+            val c = FloatArray(QWEN_ROWS * D)
+            System.arraycopy(hid, s0 * D, c, 0, (ids.size - s0) * D)
+            writeF32(out, c)
+            File(d, "hidden.f32").delete()
+        }
+        read(work, ids, s0, File(work, "ctx.f32"))
+        if (guided) {   // the negative prompt's rows and their real length
+            val nd = File(work, "neg").apply { mkdirs() }
+            read(nd, negIds!!, s0n, File(work, "nctx.f32"))
+            File(work, "nctx.txt").writeText("${negIds.size - s0n}\n")
+        }
         // 2. noise and schedule
         val rnd = java.util.Random(seed)
         writeF32(File(work, "noise.f32"), FloatArray(Ni * C) { rnd.nextGaussian().toFloat() })
@@ -592,7 +655,7 @@ object GpuEngine {
         // 3. the drawing (blocks streamed from storage: the whole model would not fit next to the app), then the decoder
         val step = Regex("^draw step (\\d+):")
         draw(ctx, listOf(File(wdir, "qwen_q4.gguf").absolutePath, work.absolutePath), mapOf("DRAW" to "1") + samplerEnv(plan) +
-            Loras.engineEnv("qwen", loras, work),
+            Loras.engineEnv("qwen", loras, work) + guidanceEnv(if (guided) g else 1f),
             mapOf("STREAM" to "1", "TUNEFILE" to File(home, "qwen.tune").absolutePath), 0, { progress.onStep(0, steps) }) { l ->
             step.find(l)?.let { progress.onStep(it.groupValues[1].toInt() + 1, steps) }
         }
@@ -641,7 +704,7 @@ object GpuEngine {
      * held, and the small decoder (lighttaew2_2) gives every frame. Returns the frames, 768 x 768 ARGB each.
      */
     fun wanGenerate(ctx: Context, rows: FloatArray, start: IntArray, seed: Long, plan: Sampling.Plan, progress: Progress,
-                    loras: List<Pair<File, Float>> = emptyList()): List<IntArray> {
+                    loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, negRows: FloatArray? = null): List<IntArray> {
         val W = 768; val H = 768; val D = 4096
         if (start.size != W * H) error("the start picture must be 768 x 768")
         val FR = wanFrames(ctx); val T = (FR - 1) / 4 + 1
@@ -673,10 +736,12 @@ object GpuEngine {
         writeF32(File(work, "first.f32"), first)
         // 3. prompt rows (zero rows up to 512), positions (frame, row, column: 44 / 42 / 42 channels, theta 10000),
         //    noise, levels
-        val nr = minOf(rows.size / D, WAN_PROMPT_ROWS)
-        val c = FloatArray(WAN_PROMPT_ROWS * D)
-        System.arraycopy(rows, 0, c, 0, nr * D)
-        writeF32(File(work, "ctx.f32"), c)
+        fun padded(rows: FloatArray) = FloatArray(WAN_PROMPT_ROWS * D).also {
+            System.arraycopy(rows, 0, it, 0, minOf(rows.size / D, WAN_PROMPT_ROWS) * D)
+        }
+        writeF32(File(work, "ctx.f32"), padded(rows))
+        val guided = g > 1f && negRows != null
+        if (guided) writeF32(File(work, "nctx.f32"), padded(negRows!!))
         val P = FloatArray(L * 128); val Q = FloatArray(L * 128)
         val dims = intArrayOf(44, 42, 42)
         var n = 0
@@ -701,7 +766,8 @@ object GpuEngine {
         // 4. the drawing (blocks streamed from storage), then every frame through the small decoder
         val step = Regex("^draw step (\\d+):")
         draw(ctx, listOf(File(wdir, "wan_q8.gguf").absolutePath, work.absolutePath),
-            mapOf("DRAW" to "1", "SEED" to (seed and 0x7fffffff).toString()) + samplerEnv(plan) + Loras.engineEnv("wan", loras, work),
+            mapOf("DRAW" to "1", "SEED" to (seed and 0x7fffffff).toString()) + samplerEnv(plan) + Loras.engineEnv("wan", loras, work) +
+                guidanceEnv(if (guided) g else 1f),
             mapOf("STREAM" to "1", "TUNEFILE" to File(home, "wan.tune").absolutePath), 0, { progress.onStep(0, steps) }) { l ->
             step.find(l)?.let { progress.onStep(it.groupValues[1].toInt() + 1, steps) }
         }

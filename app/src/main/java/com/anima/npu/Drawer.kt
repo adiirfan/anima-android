@@ -82,13 +82,14 @@ object Drawer {
             for (i in e.indices) { val c = e[i]; rgb[3 * i] = (c shr 16).toByte(); rgb[3 * i + 1] = (c shr 8).toByte(); rgb[3 * i + 2] = c.toByte() }
             val gpu = GpuEngine.useForWan(ctx)
             // each build carries its own copy of the prompt reader (it runs on the processor either way)
-            val rows = WanReader.read(ctx, if (gpu) GpuEngine.wanDir(ctx) else ModelStore.WAN.modelDir(ctx), j.prompt)
+            val wdir = if (gpu) GpuEngine.wanDir(ctx) else ModelStore.WAN.modelDir(ctx)
+            val rows = WanReader.read(ctx, wdir, j.prompt)
+            val g = resolvedGuidance(j.model, j.guidance)
+            val neg = if (g > 1f) WanReader.read(ctx, wdir, j.negative.trim()) else null
             val frames = if (gpu) {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
-                GpuEngine.wanGenerate(ctx, rows, e, j.seed, plan, p, loras)
+                GpuEngine.wanGenerate(ctx, rows, e, j.seed, plan, p, loras, g, neg)
             } else {
-                val g = resolvedGuidance(j.model, j.guidance)
-                val neg = if (g > 1f) WanReader.read(ctx, ModelStore.WAN.modelDir(ctx), j.negative.trim()) else null
                 ai(); npuModelLoras(ctx, "wan", loras); Engine.setGuidance(g, null, neg, null)
                 val all = Engine.wanGenerate(rows, rgb, j.seed, p) ?: error(Engine.lastError())
                 List(all.size / (w * h)) { f -> all.copyOfRange(f * w * h, (f + 1) * w * h) }
@@ -99,16 +100,16 @@ object Drawer {
         }
         val px = when (j.model) {
             "moss", "moss-base" -> {
-                // MOSS Base is AI-chip only; MOSS-Image may run on the graphics chip, which has no guidance yet
+                // MOSS Base is AI-chip only for now; MOSS-Image may run on the graphics chip, with the same guidance
                 val gpu = j.model == "moss" && GpuEngine.useForMoss(ctx)
                 val store = if (j.model == "moss") ModelStore.MOSS else ModelStore.MOSS_BASE
-                val g = if (gpu) 1f else resolvedGuidance(j.model, j.guidance)
+                val g = resolvedGuidance(j.model, j.guidance)
                 // the graphics-chip build carries its own copy of the reader; MOSS Base may borrow MOSS-Image's
                 val (cond, unc) = MossReader.read(ctx, if (gpu) ModelStore.MOSS.gpu!! else store, j.prompt,
                     MossReader.secondPrompt(g, j.negative), aiChip = Chip.supported)
                 if (gpu) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
-                    GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras)
+                    GpuEngine.mossGenerate(ctx, cond, j.seed, plan, p, loras, g, unc)
                 } else { ai(); npuModelLoras(ctx, j.model, loras); Engine.mossGenerate(cond, unc, j.seed, g, p) }
             }
             "ideogram" -> {   // AI chip only; a picture to edit is optional
@@ -126,14 +127,16 @@ object Drawer {
                 val e = src?.let { guidePixels(it, w, h) } ?: error("Fibo only edits pictures: choose a picture to edit")
                 if (GpuEngine.useForFibo(ctx)) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
-                    GpuEngine.fiboGenerate(ctx, j.prompt, j.seed, e, plan, p, loras)
+                    GpuEngine.fiboGenerate(ctx, j.prompt, j.seed, e, plan, p, loras, resolvedGuidance(j.model, j.guidance), j.negative)
                 } else { ai(); npuModelLoras(ctx, "fibo", loras); guide(j) { QwenImageTokens.encodeFibo(it) }; Engine.fiboGenerate(QwenImageTokens.encodeFibo(j.prompt), j.seed, e, p) }
             }
             "qwen" -> if (GpuEngine.useForQwen(ctx)) {
                 if (src != null) error("Editing with Qwen-Image needs the AI-chip version: the graphics-chip version only draws from text")
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 QwenImageTokens.init(GpuEngine.qwenDir(ctx))   // the graphics download carries its own word list
-                GpuEngine.qwenGenerate(ctx, QwenImageTokens.encode(j.prompt, false), j.seed, w, h, plan, p, loras)
+                val g = resolvedGuidance(j.model, j.guidance)
+                GpuEngine.qwenGenerate(ctx, QwenImageTokens.encode(j.prompt, false), j.seed, w, h, plan, p, loras, g,
+                    if (g > 1f) QwenImageTokens.encode(j.negative.trim(), false) else null)
             } else {
                 val e = if (ModelStore.QWEN.installed(ctx) == "small") null else src?.let { guidePixels(it, w, h) }
                 ai()
@@ -145,14 +148,18 @@ object Drawer {
             "klein" -> if (GpuEngine.useForKlein(ctx)) {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 KleinTokens.init(GpuEngine.kleinDir(ctx))   // the graphics download carries its own word list
-                GpuEngine.kleinGenerate(ctx, KleinTokens.encode(j.prompt), j.seed, plan, w, h, src?.let { guidePixels(it, w, h) }, p, loras)
+                val g = resolvedGuidance(j.model, j.guidance)
+                GpuEngine.kleinGenerate(ctx, KleinTokens.encode(j.prompt), j.seed, plan, w, h, src?.let { guidePixels(it, w, h) }, p, loras,
+                    g, if (g > 1f) KleinTokens.encode(j.negative.trim()) else null)
             } else { ai(); npuModelLoras(ctx, "klein", loras); guide(j) { KleinTokens.encode(it) }; Engine.kleinGenerate(KleinTokens.encode(j.prompt), j.seed, plan.steps, w, h, src?.let { guidePixels(it, w, h) }, p) }
             "krea" -> {
                 if (src != null) error("Krea only draws from text: clear the picture to edit")
                 if (GpuEngine.useForKrea(ctx)) {
                     Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                     KreaTokens.init(GpuEngine.kreaDir(ctx))   // the graphics download carries its own word list
-                    GpuEngine.kreaGenerate(ctx, KreaTokens.encode(j.prompt), j.seed, w, h, plan, p, loras)
+                    val g = resolvedGuidance(j.model, j.guidance)
+                    GpuEngine.kreaGenerate(ctx, KreaTokens.encode(j.prompt), j.seed, w, h, plan, p, loras, g,
+                        if (g > 1f) KreaTokens.encode(j.negative.trim()) else null)
                 } else { ai(); npuModelLoras(ctx, "krea", loras); guide(j) { KreaTokens.encode(it) }; Engine.kreaGenerate(KreaTokens.encode(j.prompt), j.seed, w, h, p) }
             }
             else -> if (GpuEngine.useForAnima(ctx)) {
@@ -160,7 +167,9 @@ object Drawer {
                 Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
                 Tokens.init(GpuEngine.animaDir(ctx))   // the graphics download carries its own word lists
                 val t = Tokens.encode(j.prompt)
-                GpuEngine.animaGenerate(ctx, t.qwen, t.t5, t.t5Weights, j.seed, plan, w, h, p, loras)
+                val g = resolvedGuidance(j.model, j.guidance)
+                GpuEngine.animaGenerate(ctx, t.qwen, t.t5, t.t5Weights, j.seed, plan, w, h, p, loras, g,
+                    if (g > 1f) Tokens.encode(j.negative.trim()) else null)
             } else {
                 val t = Tokens.encode(j.prompt)
                 ai()
