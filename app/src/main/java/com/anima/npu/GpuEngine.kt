@@ -281,8 +281,8 @@ object GpuEngine {
         val wdir = ideogramDir(ctx)
         val table = readF32(ModelStore.IDEOGRAM.gpu!!.file(ctx, "latent.f32"))
         if (table.size != 256) error("latent.f32 holds ${table.size} numbers, not 256")
-        val own = File(wdir, "sigmas.txt").takeIf { it.isFile }?.readText()?.split(Regex("\\s+"))?.mapNotNull { it.toFloatOrNull() }
-            ?.filter { it > 0f && it <= 1f }?.toFloatArray() ?: Sampling.ideogramLevels(12, width, height).map { it.toFloat() }.filter { it > 0f }.toFloatArray()
+        // its own schedule depends on the picture's size (sigmas.txt holds it for 768 x 768 only)
+        val own = Sampling.ideogramLevels(plan.steps, width, height).map { it.toFloat() }.toFloatArray()
         val sg = levels(plan, own, false)
         val total = sg.size
         progress.onStep(0, total)
