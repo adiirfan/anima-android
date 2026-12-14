@@ -158,8 +158,8 @@ class CreateState {
     val guidances = androidx.compose.runtime.mutableStateMapOf<String, Float>()
     val negatives = androidx.compose.runtime.mutableStateMapOf<String, String>()
     /** What a job for [m] carries: 0 / "" for a model without guidance (guidanceSpec), so nothing stale is sent. */
-    fun jobGuidance(m: String = model) = if (guidanceSpec(m, onGpu = false, editing = picture != null) == null) 0f else guidances[m] ?: 0f
-    fun jobNegative(m: String = model) = if (guidanceSpec(m, onGpu = false, editing = picture != null) == null) "" else negatives[m] ?: ""
+    fun jobGuidance(m: String = model, editing: Boolean = edit != null) = if (guidanceSpec(m, onGpu = false, editing = editing) == null) 0f else guidances[m] ?: 0f
+    fun jobNegative(m: String = model, editing: Boolean = edit != null) = if (guidanceSpec(m, onGpu = false, editing = editing) == null) "" else negatives[m] ?: ""
     fun jobLoras(m: String = model): List<LoraUse> = if (LoraModels.byId(m) == null) emptyList() else lorasFor[m]?.toList() ?: emptyList()
     /** The step count a job from here carries: Anima's own setting, else the chosen count or 0 for the usual one. */
     fun jobSteps(m: String = model) = if (m == "anima") steps else otherSteps[m] ?: 0
@@ -742,7 +742,7 @@ fun Create(
                     textStyle = androidx.compose.ui.text.TextStyle(fontSize = if (p.holo) 16.sp else 17.sp, lineHeight = if (p.holo) 23.sp else 26.sp,
                         color = p.text, fontFamily = if (p.holo) FontFamily.SansSerif else PaperFont),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(p.accent))
-                val gSpec = remember(s.model, installed, s.picture != null) { guidanceSpec(s.model, GpuEngine.usesGpu(ctx, s.model), s.picture != null) }
+                val gSpec = remember(s.model, installed, s.edit != null) { guidanceSpec(s.model, GpuEngine.usesGpu(ctx, s.model), s.edit != null) }
                 if (gSpec != null) {
                     Text("Negative prompt", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     BasicTextField(s.negatives[s.model] ?: "", { s.negatives[s.model] = it },
@@ -857,7 +857,7 @@ fun Create(
         val usual = remember(s.model, s.qwenDrawing, installed) { DrawSettings.usual(ctx, s.model, s.qwenDrawing) }
         val fixedSteps = remember(s.model, installed) { DrawSettings.fixedSteps(ctx, s.model) }
         val stepsNow = if (anima) s.steps else s.otherSteps[s.model] ?: usual.steps
-        val gSpecNow = remember(s.model, installed, s.picture != null) { guidanceSpec(s.model, GpuEngine.usesGpu(ctx, s.model), s.picture != null) }
+        val gSpecNow = remember(s.model, installed, s.edit != null) { guidanceSpec(s.model, GpuEngine.usesGpu(ctx, s.model), s.edit != null) }
         val changed = stepsNow != usual.steps || s.sampler.isNotEmpty() || s.scheduler.isNotEmpty() ||
             (gSpecNow != null && s.guidances.containsKey(s.model))
         PaperCard(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 16.dp)) {

@@ -96,6 +96,16 @@ class CreateModelsTest {
         assertEquals("a model without guidance sends none", 0f, s.jobGuidance()); assertEquals("", s.jobNegative())
     }
 
+    // a Qwen-Image job with a picture to edit must carry no guidance (the second pass does not fit in memory)
+    @Test fun qwenEditJobCarriesNoGuidance() {
+        val s = CreateState()
+        s.model = "qwen"; s.guidances["qwen"] = 2f; s.negatives["qwen"] = "snow"
+        assertEquals(0f, s.jobGuidance(editing = true)); assertEquals("", s.jobNegative(editing = true))
+        assertEquals(2f, s.jobGuidance(editing = false)); assertEquals("snow", s.jobNegative(editing = false))
+        s.model = "klein"; s.guidances["klein"] = 2f
+        assertEquals(2f, s.jobGuidance(editing = true))
+    }
+
     // a picture chosen for Klein stayed attached, hidden, after switching to Krea: the job then failed
     @Test fun onlyModelsThatEditGetThePicture() {
         for (m in listOf("klein", "fibo", "wan")) assertTrue(m, takesPicture(m, qwenEdits = false))
