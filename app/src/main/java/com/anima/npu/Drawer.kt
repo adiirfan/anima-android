@@ -46,7 +46,7 @@ object Drawer {
             "qwen" -> if (GpuEngine.useForQwen(ctx)) null else Engines.ensureQwen(j.qwenDrawing)
             "fibo" -> if (GpuEngine.useForFibo(ctx)) null else Engines.ensureFibo()
             "moss" -> if (GpuEngine.useForMoss(ctx)) null else Engines.ensureMoss(ModelStore.MOSS)
-            "moss-base" -> Engines.ensureMoss(ModelStore.MOSS_BASE)
+            "moss-base" -> if (GpuEngine.useForMossBase(ctx)) null else Engines.ensureMoss(ModelStore.MOSS_BASE)
             "ideogram" -> if (GpuEngine.useForIdeogram(ctx)) null else Engines.ensureIdeogram()
             "wan" -> if (GpuEngine.useForWan(ctx)) null else Engines.ensureWan()
             "upscale" -> null
