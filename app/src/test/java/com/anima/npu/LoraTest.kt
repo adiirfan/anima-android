@@ -252,6 +252,25 @@ class LoraTest {
         }
     }
 
+    @Test fun slotsPackedThroughAScratchFileMatchAndLeaveNoFile() {
+        // Ideogram's rank-128 slots are ~1.1 GB: more than the app's Java memory (direct buffers come from it on
+        // Android), so the phone packs them into a mapped scratch file instead
+        val f = Lora.scan(res("tiny_kohya.safetensors"))
+        val rank = f.maxRank + 2
+        val dir = layoutDir("""{"version": 2, "rank": $rank, "pieces": {"b0.bin": [${animaEntries(0, 1)}], "b1.bin": [${animaEntries(1, 2)}]}}""")
+        val lay = Lora.npuLayout(dir)!!
+        val (_, inMemory) = Lora.packNpuLayout(listOf(f to 0.7), lay, LoraModels.ANIMA)
+        val scratch = File(dir, "slots.bin")
+        val (pieces, mapped) = Lora.packNpuLayout(listOf(f to 0.7), lay, LoraModels.ANIMA, scratch)
+        assertArrayEquals(intArrayOf(0, 1), pieces)
+        assertEquals(inMemory.size, mapped.size)
+        for (i in mapped.indices) {
+            assert(mapped[i] is java.nio.MappedByteBuffer) { "buffer $i is not mapped from the file" }
+            assertArrayEquals("buffer $i", shorts(inMemory[i]), shorts(mapped[i]))
+        }
+        assert(!scratch.exists()) { "the scratch file is left on disk" }
+    }
+
     @Test fun piecesAreNumberedByTheirFileNames() {
         val f = Lora.scan(res("tiny_kohya.safetensors"))
         val q = LoraModels.ANIMA.layers[0].path

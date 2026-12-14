@@ -28,7 +28,7 @@ object Drawer {
         val t0 = System.currentTimeMillis()
         val (pieces, bufs) = modelSlotsCache?.takeIf { it.first == key }?.second ?: try {
             modelSlotsCache = null   // let the old buffers go before making new ones
-            Lora.packNpuLayout(loras.map { (f, st) -> Lora.scan(f, spec) to st.toDouble() }, lay, spec).also { modelSlotsCache = key to it }
+            Lora.packNpuLayout(loras.map { (f, st) -> Lora.scan(f, spec) to st.toDouble() }, lay, spec, File(ctx.cacheDir, "lora_slots.bin")).also { modelSlotsCache = key to it }
         } catch (e: IllegalArgumentException) { error(e.message ?: "This LoRA does not fit ${spec.title}") }
         android.util.Log.i("anima", "$model LoRA slots ready in ${System.currentTimeMillis() - t0} ms (${pieces.size} pieces)")
         Engine.setModelLoras(pieces, bufs)?.let { error(it) }

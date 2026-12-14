@@ -454,7 +454,13 @@ object Lora {
      * [A, B] per piece as fp16 direct buffers (A: rows = the piece's layers' inputs one after another x rank; B: rank x
      * their outputs). Several LoRAs sit side by side in the rank; more than the slots hold is refused.
      */
-    fun packNpuLayout(set: List<Pair<Found, Double>>, lay: NpuLayout, model: ModelSpec): Pair<IntArray, Array<ByteBuffer>> {
+    /**
+     * The slots of every piece of [lay] for [set]: [A0, B0, A1, B1, ...] as fp16 buffers for Engine.setModelLoras.
+     * With [scratch], the buffers are mapped from that file (removed again once mapped) instead of taken from the
+     * app's Java memory, which on Android also holds direct buffers: a rank-128 Ideogram set is ~1.1 GB, more than
+     * that memory's 512 MB.
+     */
+    fun packNpuLayout(set: List<Pair<Found, Double>>, lay: NpuLayout, model: ModelSpec, scratch: File? = null): Pair<IntArray, Array<ByteBuffer>> {
         val used = set.filter { it.second != 0.0 }
         val rank = lay.rank
         val spec = model.layers.associateBy { it.path }
@@ -465,6 +471,13 @@ object Lora {
             " rank $it, and ${model.title} on the AI chip takes at most $rank. Use fewer LoRAs, or " +
             if (model.gpuBuild) "draw ${model.title} on the graphics chip." else "ones of lower rank.") }
         val out = ArrayList<ByteBuffer>()
+        // each piece's A and B sizes in values, for the scratch file's layout
+        val sizes = lay.pieces.flatMap { (_, entries) ->
+            var rows = 0L; var cols = 0L
+            for (e in entries) spec[e.first]?.let { rows += it.inputs; cols += it.outputs }
+            listOf(rows * rank, rank * cols)
+        }
+        val maps = scratch?.let { mapScratch(it, sizes) }
         val rafs = used.map { RandomAccessFile(it.first.file, "r") }
         try {
             for ((_, entries) in lay.pieces) {
@@ -494,10 +507,22 @@ object Lora {
                         }
                     }
                 }
-                for (arr in listOf(a, b)) out += ByteBuffer.allocateDirect(arr.size * 2).order(ByteOrder.nativeOrder())
+                for (arr in listOf(a, b)) out += (maps?.get(out.size) ?: ByteBuffer.allocateDirect(arr.size * 2).order(ByteOrder.nativeOrder()))
                     .also { it.asShortBuffer().put(arr) }
             }
         } finally { rafs.forEach { it.close() } }
         return lay.pieces.map { it.first }.toIntArray() to out.toTypedArray()
+    }
+
+    /** Buffers of [sizes] fp16 values each, mapped one after another from [f], which is removed once they are mapped. */
+    private fun mapScratch(f: File, sizes: List<Long>): List<ByteBuffer> {
+        f.delete()
+        return try {
+            RandomAccessFile(f, "rw").use { raf ->
+                raf.setLength(sizes.sum() * 2)
+                var at = 0L
+                sizes.map { n -> raf.channel.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, at, n * 2).order(ByteOrder.nativeOrder()).also { at += n * 2 } }
+            }
+        } finally { f.delete() }
     }
 }
