@@ -287,7 +287,9 @@ class ReleaseCheck {
     private fun waitForJob(model: String, before: Set<String>, minutes: Int): Job {
         val t0 = System.currentTimeMillis()
         // the graphics chip is far slower than the AI chip (Fibo took 17 min for 10 steps on the Fold)
-        val limit = (if (GpuEngine.usesGpu(ctx, model)) minutes * 3 else minutes) * 60_000L
+        // MOSS Base draws 30 steps, each twice with guidance on (about 12 min for one picture on the Fold)
+        val base = if (model == "moss-base") minutes * 5 / 2 else minutes
+        val limit = (if (GpuEngine.usesGpu(ctx, model)) base * 3 else base) * 60_000L
         var job: Job? = null
         while (System.currentTimeMillis() - t0 < limit) {
             job = Queue.store.all().firstOrNull { it.id !in before && it.model == model }
