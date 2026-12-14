@@ -50,8 +50,9 @@ class GpuParityCheck {
 
     private val JOBS = buildMap {
         for (m in listOf("anima", "klein", "krea", "qwen", "moss", "moss-base", "wan", "ideogram")) {
-            put("$m-plain", Spec(m, 1f))
-            put("$m-guided", Spec(m, if (m.startsWith("moss")) 0f else 3f))   // MOSS: its own guided strength
+            // Wan animates a picture: it gets the edit picture
+            put("$m-plain", Spec(m, 1f, edit = m == "wan"))
+            put("$m-guided", Spec(m, if (m.startsWith("moss")) 0f else 3f, edit = m == "wan"))   // MOSS: its own guided strength
         }
         put("fibo-plain", Spec("fibo", 1f, edit = true))
         put("fibo-guided", Spec("fibo", 3f, edit = true))
@@ -63,10 +64,9 @@ class GpuParityCheck {
     }
 
     private fun prompt(s: Spec) = when {
-        s.edit && s.model == "fibo" -> "make the fox's tail white"
+        s.model == "wan" -> "the fox turns its head and looks around, snow falling"
         s.edit -> "make the fox's tail white"
         s.lora != null -> "a yearbook photo of a smiling woman with curly hair"
-        s.model == "wan" -> "a red fox walking through snow at sunset"
         else -> "a red fox sitting in deep snow in a winter forest at sunset, photo"
     }
 
