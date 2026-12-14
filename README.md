@@ -4,7 +4,7 @@ An Android app that draws pictures and short clips, and chats, entirely on the p
 neural unit (Qualcomm QNN / HTP) or its graphics chip; the internet is only used to download models and app updates.
 
 It works best on phones with the **Snapdragon 8 Elite** (HTP v79) or the **Snapdragon 8 Elite Gen 5** (HTP v81),
-where every model can run on the neural unit. Other phones work too, more slowly:
+where every model runs on the neural unit. Other phones work too, more slowly:
 
 - **Snapdragon 8 Gen 3 and 8 Gen 2:** Anima runs on the neural unit; the other picture models run on the graphics
   chip.
@@ -24,9 +24,13 @@ The larger models need a lot of memory and are much slower on older phones.
 | **Qwen-Image 2.1 Turbo** (8 steps) | 768×768 pictures, and picture editing | about 2½ min; edits about 5 min |
 | **Fibo 2.0** | Picture editing only | about 75 s |
 | **MOSS-Image** (8-step version) | Pictures | about 1¾ min |
+| **MOSS Base** | 768×768 pictures in 30 steps, slower and more varied, with a guidance setting and a negative prompt | about 12 min† |
+| **Ideogram 4.6 dev** | 768×768 pictures, good at writing text in them, and picture editing | about 4 min; edits about 4½ min† |
 | **Wan 2.2 5B** | Turns a picture into a short moving clip (768×768, 96 frames), saved as MP4 | about 2½ min |
 
 \* Measured on an iQOO 13 and a Samsung S25 Edge, both Snapdragon 8 Elite, on the neural unit.
+† Measured on a Galaxy Z Fold with the Snapdragon 8 Elite Gen 5, on the neural unit. MOSS Base and Ideogram run on
+the neural unit of the 8 Elite and 8 Elite Gen 5 only.
 
 - **Queue.** Pictures wait in a queue that keeps drawing in the background, with a progress notification and a
   "Picture ready" notification for each one.
@@ -46,6 +50,8 @@ Made on Snapdragon 8 Elite Gen 5 phones, with the prompts below, and shown here 
 | **Anima Turbo:** masterpiece, best quality, safe, 1girl, solo, silver hair, long hair, blue eyes, smile, school uniform, cherry blossoms, falling petals, outdoors, spring, soft light | **FLUX.2 klein:** a cozy coffee shop interior with plants, warm light, people chatting, film photography | **Krea 2 Turbo:** a red fox sitting in fresh snow, morning light, photo |
 | ![Qwen-Image](samples/qwen.jpg) | ![MOSS-Image](samples/moss.jpg) | ![Fibo edit](samples/fibo-edit.jpg) |
 | **Qwen-Image 2.1:** A digital painting of a knight in silver armor holding a glowing sword in a dark forest, dramatic lighting. | **MOSS-Image:** A lighthouse on a rocky cliff at sunset, waves crashing below, warm golden light. | **Fibo 2.0**, editing the Krea fox: Make it night with a starry sky and green northern lights |
+| ![MOSS Base](samples/moss-base.jpg) | ![Ideogram 4.6](samples/ideogram.jpg) | ![Ideogram edit](samples/ideogram-edit.jpg) |
+| **MOSS Base:** A watercolor painting of a quiet Japanese village street in the rain, glowing paper lanterns, soft reflections on wet stones | **Ideogram 4.6:** A cozy bakery storefront on a cobblestone street, a hand-painted wooden sign above the door reading "FRESH SOURDOUGH BREAD", warm morning light, photograph | **Ideogram 4.6**, editing the bakery: Make it a snowy winter evening, snow on the street and warm light glowing from the windows |
 | ![Wan 2.2](samples/wan.gif) | | |
 | **Wan 2.2**, a 3-second moving picture made from the Anima picture above: She smiles and turns her head slowly toward the camera, her hair and the petals moving in a light breeze. | | |
 
@@ -55,8 +61,8 @@ On first launch a setup screen lists the models this phone can run, with their d
 want and they download side by side; Settings opens the same screen later.
 
 The compiled neural-unit files only run on the chip they were built for, so the app picks the right repo for the
-phone. Every picture model also has a graphics-chip build, offered next to the neural-unit one on the Models screen
-("Draws on"). A build that isn't available for a phone is shown greyed out, not hidden.
+phone. Most picture models also have a graphics-chip build, offered next to the neural-unit one on the Models screen
+("Draws on"); MOSS Base and Ideogram are neural-unit only for now. A build that isn't available for a phone is shown greyed out, not hidden.
 
 | Model | Snapdragon 8 Elite | Snapdragon 8 Elite Gen 5 | Graphics chip |
 |---|---|---|---|
@@ -66,6 +72,8 @@ phone. Every picture model also has a graphics-chip build, offered next to the n
 | Qwen-Image 2.1 | [qwen-image-2.1-qnn-8elite](https://huggingface.co/sebekblessing/qwen-image-2.1-qnn-8elite) | [qwen-image-2.1-qnn-8elite-gen5](https://huggingface.co/sebekblessing/qwen-image-2.1-qnn-8elite-gen5) | [qwen-image-2.1-gpu](https://huggingface.co/sebekblessing/qwen-image-2.1-gpu) (pictures only, no edits) |
 | Fibo 2.0 | [fibo-qnn-8elite](https://huggingface.co/sebekblessing/fibo-qnn-8elite) | [fibo-qnn-8elite-gen5](https://huggingface.co/sebekblessing/fibo-qnn-8elite-gen5) | [fibo-gpu](https://huggingface.co/sebekblessing/fibo-gpu) |
 | MOSS-Image | [moss-qnn-8elite](https://huggingface.co/sebekblessing/moss-qnn-8elite) | [moss-qnn-8elite-gen5](https://huggingface.co/sebekblessing/moss-qnn-8elite-gen5) | [moss-gpu](https://huggingface.co/sebekblessing/moss-gpu) |
+| MOSS Base | [moss-base-qnn-8elite](https://huggingface.co/sebekblessing/moss-base-qnn-8elite) | [moss-base-qnn-8elite-gen5](https://huggingface.co/sebekblessing/moss-base-qnn-8elite-gen5) | none yet |
+| Ideogram 4.6 dev | [ideogram-4.6-qnn-8elite](https://huggingface.co/sebekblessing/ideogram-4.6-qnn-8elite) (not yet tried on a phone) | [ideogram-4.6-qnn-8elite-gen5](https://huggingface.co/sebekblessing/ideogram-4.6-qnn-8elite-gen5) | none yet |
 | Wan 2.2 5B | [wan22-qnn-8elite](https://huggingface.co/sebekblessing/wan22-qnn-8elite) | [wan22-qnn-8elite-gen5](https://huggingface.co/sebekblessing/wan22-qnn-8elite-gen5) | [wan22-gpu](https://huggingface.co/sebekblessing/wan22-gpu) |
 
 The chat models are plain llama.cpp files that run on both chips:
@@ -76,8 +84,9 @@ guide in its `build/` folder.
 
 ## Licences
 
-- Anima, Qwen-Image and Fibo: **non-commercial use only**.
-- FLUX.2 [klein] 4B, MOSS-Image and Wan 2.2: Apache 2.0 (the Wan Turbo version's page names no licence).
+- Anima, Qwen-Image, Fibo and Ideogram 4.6 (the Ideogram Non-Commercial Model Agreement): **non-commercial use
+  only**.
+- FLUX.2 [klein] 4B, MOSS-Image, MOSS Base and Wan 2.2: Apache 2.0 (the Wan Turbo version's page names no licence).
 - Krea 2 Turbo: the Krea 2 Community License, by Krea.
 - Ling-3.0-tiny: MIT, by inclusionAI.
 
