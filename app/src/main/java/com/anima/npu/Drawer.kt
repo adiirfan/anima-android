@@ -47,7 +47,7 @@ object Drawer {
             "fibo" -> if (GpuEngine.useForFibo(ctx)) null else Engines.ensureFibo()
             "moss" -> if (GpuEngine.useForMoss(ctx)) null else Engines.ensureMoss(ModelStore.MOSS)
             "moss-base" -> Engines.ensureMoss(ModelStore.MOSS_BASE)
-            "ideogram" -> Engines.ensureIdeogram()
+            "ideogram" -> if (GpuEngine.useForIdeogram(ctx)) null else Engines.ensureIdeogram()
             "wan" -> if (GpuEngine.useForWan(ctx)) null else Engines.ensureWan()
             "upscale" -> null
             else -> if (GpuEngine.useForAnima(ctx)) null else Engines.ensureAnima()
@@ -114,14 +114,22 @@ object Drawer {
                         if (base) GpuEngine.mossBaseDir(ctx) else GpuEngine.weightsDir(ctx))
                 } else { ai(); npuModelLoras(ctx, j.model, loras); Engine.mossGenerate(cond, unc, j.seed, g, p) }
             }
-            "ideogram" -> {   // AI chip only; a picture to edit is optional
+            "ideogram" -> {   // either chip, with the same guidance and LoRAs; a picture to edit is optional
                 val e = src?.let { guidePixels(it, w, h) }
-                val feats = IdeogramReader.read(ctx, ModelStore.IDEOGRAM, j.prompt, aiChip = Chip.supported)
+                val gpu = GpuEngine.useForIdeogram(ctx)
+                // each download lists the reader; one copy is kept and the others borrow it (SharedFiles)
+                val store = if (gpu) ModelStore.IDEOGRAM.gpu!! else ModelStore.IDEOGRAM
+                val feats = IdeogramReader.read(ctx, store, j.prompt, aiChip = Chip.supported)
                 val g = resolvedGuidance(j.model, j.guidance)
-                val neg = if (g > 1f) IdeogramReader.readNegative(ctx, ModelStore.IDEOGRAM, j.negative, aiChip = Chip.supported) else null
-                ai(); npuModelLoras(ctx, "ideogram", loras); Engine.setGuidance(g, null, neg, null)
-                Engine.ideogramGenerate(feats, e, j.seed, p)
-                    ?.also { android.util.Log.i("anima", "ideogram times: " + Engine.ideogramTimes().joinToString { "%.0f".format(it) }) }
+                val neg = if (g > 1f) IdeogramReader.readNegative(ctx, store, j.negative, aiChip = Chip.supported) else null
+                if (gpu) {
+                    Engines.release()   // whatever the AI chip still holds: the graphics chip needs the memory
+                    GpuEngine.ideogramGenerate(ctx, feats, e, j.seed, plan, w, h, p, loras, g, neg)
+                } else {
+                    ai(); npuModelLoras(ctx, "ideogram", loras); Engine.setGuidance(g, null, neg, null)
+                    Engine.ideogramGenerate(feats, e, j.seed, p)
+                        ?.also { android.util.Log.i("anima", "ideogram times: " + Engine.ideogramTimes().joinToString { "%.0f".format(it) }) }
+                }
                     // an edit: what it did not mean to change comes back from the original (Ideogram's snapback)
                     ?.let { px -> if (e != null) Snapback.apply(px, e, w, h) else px }
             }

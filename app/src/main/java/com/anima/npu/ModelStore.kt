@@ -134,7 +134,8 @@ class ModelStore(
         val IDEOGRAM = ModelStore(
             "ideogram", "Ideogram 4.6",
             "Ideogram 4.6 dev is released by Ideogram under the Ideogram Model License: non-commercial use only.",
-            "$HF/ideogram-4.6-qnn-8elite/resolve/main/manifest.json", "$HF/ideogram-4.6-qnn-8elite-gen5/resolve/main/manifest.json", "ideogram/")
+            "$HF/ideogram-4.6-qnn-8elite/resolve/main/manifest.json", "$HF/ideogram-4.6-qnn-8elite-gen5/resolve/main/manifest.json", "ideogram/",
+            "$HF/ideogram-4.6-gpu/resolve/main/manifest2.json")   // 4-bit, the Vulkan layout; the reader is the AI-chip download's
         val WAN = ModelStore(
             "wan", "Wan 2.2 clips",
             "Wan 2.2 (Alibaba), its LightTAE decoder and the umT5 prompt reader are released under the Apache 2.0 " +

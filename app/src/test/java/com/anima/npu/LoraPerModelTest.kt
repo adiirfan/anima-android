@@ -34,13 +34,20 @@ class LoraPerModelTest {
         assertNull(Loras.refusal("anima", onGpu = false, npuSlots = true))
         assertEquals("LoRAs need FLUX.2 klein 4B on the graphics chip: switch it on the models page", Loras.refusal("klein", onGpu = false))
         assertEquals("LoRAs don't work with Toy yet", Loras.refusal(ModelSpec("toy", 128, emptyList(), "Toy"), onGpu = true))
-        for (m in listOf("klein", "krea", "qwen", "fibo", "moss", "wan")) assertNull(m, Loras.refusal(m, onGpu = true))
+        for (m in listOf("klein", "krea", "qwen", "fibo", "moss", "wan", "ideogram")) assertNull(m, Loras.refusal(m, onGpu = true))
         assertEquals("ling can't use LoRAs", Loras.refusal("ling", onGpu = true))
     }
 
     @Test fun aModelWithoutAGraphicsChipBuildIsNotSentThere() {
-        // Ideogram has only AI-chip downloads so far: without LoRA slots there is no graphics chip to switch to
-        assertEquals("This Ideogram 4.6 download has no room for LoRAs", Loras.refusal("ideogram", onGpu = false))
+        // a model with only AI-chip downloads: without LoRA slots there is no graphics chip to switch to
+        val aiOnly = ModelSpec("toy", 128, emptyList(), "Toy", checked = true, gpuBuild = false)
+        assertEquals("This Toy download has no room for LoRAs", Loras.refusal(aiOnly, onGpu = false))
+    }
+
+    // Ideogram draws on the graphics chip too, with the same LoRAs as on the AI chip
+    @Test fun ideogramTakesLorasOnEitherChip() {
+        assertNull(Loras.refusal("ideogram", onGpu = true))
+        assertEquals("LoRAs need Ideogram 4.6 on the graphics chip: switch it on the models page", Loras.refusal("ideogram", onGpu = false))
         assertNull(Loras.refusal("ideogram", onGpu = false, npuSlots = true))
     }
 

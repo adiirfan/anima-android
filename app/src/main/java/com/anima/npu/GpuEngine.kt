@@ -243,6 +243,87 @@ object GpuEngine {
         }
     }
 
+    /** The small encoder's (2h, 2w, 32) as the engines' rows of 128: channel c * 4 + i * 2 + j from cell (i, j). */
+    internal fun packFlux2(e: FloatArray, h: Int, w: Int): FloatArray {
+        val ref = FloatArray(h * w * 128)
+        for (y in 0 until h) for (x in 0 until w) for (c in 0 until 32) for (i in 0 until 2) for (j in 0 until 2)
+            ref[((y * w + x) * 32 + c) * 4 + i * 2 + j] = e[((2 * y + i) * (2 * w) + 2 * x + j) * 32 + c]
+        return ref
+    }
+
+    /** Ideogram's latent rows (128 per row) as Flux.2's: (z - shift) / scale per channel; [table] = latent.f32, 128
+     *  scales then 128 shifts (Ideogram = Flux.2 * scale + shift). */
+    internal fun ideogramToFlux2(z: FloatArray, table: FloatArray) = FloatArray(z.size) { i -> val k = i % 128; (z[i] - table[128 + k]) / table[k] }
+
+    /** Flux.2 latent rows as Ideogram's (the encoder's output for an edit). */
+    internal fun flux2ToIdeogram(z: FloatArray, table: FloatArray) = FloatArray(z.size) { i -> val k = i % 128; z[i] * table[k] + table[128 + k] }
+
+    // ---- Ideogram 4.6 dev ----
+    // the reader and latent.f32 are the AI-chip download's files (each download lists them; one copy is kept)
+    private const val IDEOGRAM_FILES = "ideogram_q4k.gguf tae_f2.gguf taee_f2.gguf ideogram_reader.gguf latent.f32"
+
+    fun ideogramDir(ctx: Context): File = ModelStore.IDEOGRAM.gpu!!.modelDir(ctx)
+
+    fun ideogramReady(ctx: Context) = program(ctx).isFile && File(ctx.applicationInfo.nativeLibraryDir, "libtexttaps.so").isFile &&
+        IDEOGRAM_FILES.split(" ").all { ModelStore.IDEOGRAM.gpu!!.file(ctx, it).isFile }
+
+    /** Ideogram on the graphics chip: picked on the models page, or the phone has no AI-chip build of it. */
+    fun useForIdeogram(ctx: Context) = ModelStore.IDEOGRAM.runsOnGpu(ctx) && ideogramReady(ctx)
+
+    /**
+     * [width] x [height] ARGB pixels from [feats] (the reader's rows, [IdeogramReader.read]); [edit]: the picture to
+     * change ([width] x [height]), or null for a new one. [negFeats]: the negative prompt's rows when [g] > 1. The
+     * engines leave out an edit prompt's last three rows themselves, as ComfyUI does.
+     */
+    fun ideogramGenerate(ctx: Context, feats: FloatArray, edit: IntArray?, seed: Long, plan: Sampling.Plan, width: Int, height: Int,
+                         progress: Progress, loras: List<Pair<File, Float>> = emptyList(), g: Float = 1f, negFeats: FloatArray? = null): IntArray {
+        val h = height / 16; val w = width / 16; val C = 128
+        val wdir = ideogramDir(ctx)
+        val table = readF32(ModelStore.IDEOGRAM.gpu!!.file(ctx, "latent.f32"))
+        if (table.size != 256) error("latent.f32 holds ${table.size} numbers, not 256")
+        val own = File(wdir, "sigmas.txt").takeIf { it.isFile }?.readText()?.split(Regex("\\s+"))?.mapNotNull { it.toFloatOrNull() }
+            ?.filter { it > 0f && it <= 1f }?.toFloatArray() ?: Sampling.ideogramLevels(12, width, height).map { it.toFloat() }.filter { it > 0f }.toFloatArray()
+        val sg = levels(plan, own, false)
+        val total = sg.size
+        progress.onStep(0, total)
+        val work = File(ctx.cacheDir, "ugpu_ideogram").apply { deleteRecursively(); mkdirs() }
+        val home = home(ctx)
+        val rows = feats.size / IdeogramReader.ROW
+        writeF32(File(work, "ctx.f32"), feats)
+        if (g > 1f && negFeats != null) writeF32(File(work, "nctx.f32"), negFeats)
+        // an edit: the small encoder (picture in [0, 1], a zero 4th channel), packed 2 x 2, in Ideogram's scale
+        if (edit != null) {
+            if (edit.size != width * height) error("the picture to edit must be $width x $height")
+            val enc = File(work, "enc").apply { mkdirs() }
+            val pic = FloatArray(width * height * 4)
+            for (i in edit.indices) { val c = edit[i]
+                pic[4 * i] = ((c shr 16) and 255) / 255f; pic[4 * i + 1] = ((c shr 8) and 255) / 255f; pic[4 * i + 2] = (c and 255) / 255f }
+            writeF32(File(enc, "lat.f32"), pic)
+            File(enc, "info.txt").writeText("$height $width\n")
+            run(ctx, listOf(File(wdir, "taee_f2.gguf").absolutePath, enc.absolutePath),
+                mapOf("TUNEFILE" to File(home, "taee_f2.tune").absolutePath))
+            val e = readF32(File(enc, "gpu_rgb.f32"))   // (2h, 2w, 32)
+            if (e.size != 4 * h * w * 32) error("picture encoder gave ${e.size} numbers, not ${4 * h * w * 32}")
+            writeF32(File(work, "ref.f32"), flux2ToIdeogram(packFlux2(e, h, w), table))
+        }
+        File(work, "info.txt").writeText(if (edit != null) "$rows $h $w $h $w\n" else "$rows $h $w\n")
+        val rnd = java.util.Random(seed)
+        writeF32(File(work, "noise.f32"), FloatArray(h * w * C) { rnd.nextGaussian().toFloat() })
+        writeF32(File(work, "sigmas.f32"), sg)
+        val step = Regex("^draw step (\\d+):")
+        draw(ctx, listOf(File(wdir, "ideogram_q4k.gguf").absolutePath, work.absolutePath), mapOf("DRAW" to "1") + samplerEnv(plan) +
+            Loras.engineEnv("ideogram", loras, work) + guidanceEnv(g),
+            // both engines read the blocks from storage as they go (5.7 GB is more than a phone's graphics memory)
+            mapOf("STREAM" to "1", "TUNEFILE" to File(home, "ideogram.tune").absolutePath), 0, { progress.onStep(0, total) }) { l ->
+            step.find(l)?.let { progress.onStep(it.groupValues[1].toInt() + 1, total) }
+        }
+        val flux = File(work, "flux2.f32")
+        writeF32(flux, ideogramToFlux2(readF32(File(work, "draw.f32")), table))
+        val out = decodeFlux2(ctx, flux, h, w, wdir)
+        cleanUp(ctx, work)
+        return out
+    }
+
     // ---- Fibo 2.0 edit-turbo ----
     private const val FIBO_FILES = "fibo_q8.gguf tae_f2.gguf taee_f2.gguf fibo_reader.gguf fibo_reader_mmproj.gguf"
 
@@ -299,10 +380,7 @@ object GpuEngine {
             mapOf("TUNEFILE" to File(home, "taee_f2.tune").absolutePath))
         val e = readF32(File(enc, "gpu_rgb.f32"))   // (2h, 2w, 32)
         if (e.size != 4 * h * w * 32) error("picture encoder gave ${e.size} numbers, not ${4 * h * w * 32}")
-        val ref = FloatArray(h * w * C)
-        for (y in 0 until h) for (x in 0 until w) for (c in 0 until 32) for (i in 0 until 2) for (j in 0 until 2)
-            ref[((y * w + x) * 32 + c) * 4 + i * 2 + j] = e[((2 * y + i) * (2 * w) + 2 * x + j) * 32 + c]
-        writeF32(File(work, "ref.f32"), ref)
+        writeF32(File(work, "ref.f32"), packFlux2(e, h, w))
         // 3. the drawing
         val rnd = java.util.Random(seed)
         writeF32(File(work, "noise.f32"), FloatArray(h * w * C) { rnd.nextGaussian().toFloat() })
@@ -335,6 +413,7 @@ object GpuEngine {
     fun usesGpu(ctx: Context, id: String) = when (id) {
         "anima" -> useForAnima(ctx); "klein" -> useForKlein(ctx); "krea" -> useForKrea(ctx); "qwen" -> useForQwen(ctx)
         "fibo" -> useForFibo(ctx); "moss" -> useForMoss(ctx); "moss-base" -> useForMossBase(ctx); "wan" -> useForWan(ctx)
+        "ideogram" -> useForIdeogram(ctx)
         else -> false
     }
 

@@ -49,7 +49,7 @@ class LayerSpec(val path: String, val count: Int, val inputs: Int, val outputs: 
 /**
  * One drawing model's LoRA layers. [id]: the app's model id; [headDim]: for Perm.Heads; [title]: as the app names it;
  * [checked]: its engines' LoRA results were checked against the reference (the desktop check of the plan).
- * [gpuBuild]: the model has a graphics-chip build to switch to (Ideogram has only AI-chip downloads).
+ * [gpuBuild]: the model has a graphics-chip build to switch to (every model in the app has one now).
  */
 class ModelSpec(val id: String, val headDim: Int, val layers: List<LayerSpec>, val title: String = id, val checked: Boolean = false,
                 val gpuBuild: Boolean = true) {
@@ -162,20 +162,22 @@ object LoraModels {
     // MOSS Base: the same model shape as MOSS-Image (its LoRAs fit both)
     val MOSS_BASE = ModelSpec("moss-base", MOSS.headDim, MOSS.layers, "MOSS Base", checked = true)
 
-    // Ideogram 4.6 dev: AI chip only, so no graphics-engine targets; the download's lora_slots.json maps these paths
-    // onto its blocks (ideogram_slots.py). ComfyUI / ai-toolkit LoRAs name the fused qkv and o; diffusers LoRAs name
-    // q / k / v and to_out.0 apart. LoRAs also change the time-step layer (adaln_modulation).
+    // Ideogram 4.6 dev (tools/pack_ideogram.py): blocks b<i>, qkv as stored (its rotation already works on halves),
+    // mlp_in = [w1 8][w3 8] per 16 rows, the time-step layer as b<i>.mod (the engines apply that one on the processor).
+    // On the AI chip the download's lora_slots.json maps these paths onto its blocks (ideogram_slots.py). ComfyUI /
+    // ai-toolkit LoRAs name the fused qkv and o; diffusers LoRAs name q / k / v and to_out (.0) apart.
     val IDEOGRAM = ModelSpec("ideogram", 256, listOf(
-        l("layers.{i}.attention.qkv", 34, 4608, 13824),
-        LayerSpec("layers.{i}.attention.q", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_q")),
-        LayerSpec("layers.{i}.attention.k", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_k")),
-        LayerSpec("layers.{i}.attention.v", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_v")),
-        LayerSpec("layers.{i}.attention.o", 34, 4608, 4608, emptyList(), listOf("layers.{i}.attention.to_out.0")),
-        l("layers.{i}.feed_forward.w1", 34, 4608, 12288),
-        l("layers.{i}.feed_forward.w3", 34, 4608, 12288),
-        l("layers.{i}.feed_forward.w2", 34, 12288, 4608),
-        l("layers.{i}.adaln_modulation", 34, 512, 18432),
-    ), "Ideogram 4.6", checked = true, gpuBuild = false)
+        l("layers.{i}.attention.qkv", 34, 4608, 13824, Target("b{i}.qkv", 0)),
+        LayerSpec("layers.{i}.attention.q", 34, 4608, 4608, listOf(Target("b{i}.qkv", 0)), listOf("layers.{i}.attention.to_q")),
+        LayerSpec("layers.{i}.attention.k", 34, 4608, 4608, listOf(Target("b{i}.qkv", 4608)), listOf("layers.{i}.attention.to_k")),
+        LayerSpec("layers.{i}.attention.v", 34, 4608, 4608, listOf(Target("b{i}.qkv", 9216)), listOf("layers.{i}.attention.to_v")),
+        LayerSpec("layers.{i}.attention.o", 34, 4608, 4608, listOf(Target("b{i}.o", 0)),
+            listOf("layers.{i}.attention.to_out.0", "layers.{i}.attention.to_out")),
+        l("layers.{i}.feed_forward.w1", 34, 4608, 12288, Target("b{i}.mlp_in", 0, Perm.SwiGluGate)),
+        l("layers.{i}.feed_forward.w3", 34, 4608, 12288, Target("b{i}.mlp_in", 0, Perm.SwiGluUp)),
+        l("layers.{i}.feed_forward.w2", 34, 12288, 4608, Target("b{i}.down", 0)),
+        l("layers.{i}.adaln_modulation", 34, 512, 18432, Target("b{i}.mod", 0)),
+    ), "Ideogram 4.6", checked = true)
 
     /** In the app's model order (createChoices). Noct Q is Qwen with other drawing files: it shares Qwen's LoRAs. */
     val ALL = listOf(ANIMA, KLEIN, KREA, QWEN, FIBO, MOSS, MOSS_BASE, WAN, IDEOGRAM)
