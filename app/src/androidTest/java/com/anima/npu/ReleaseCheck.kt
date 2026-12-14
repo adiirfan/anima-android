@@ -468,9 +468,15 @@ class ReleaseCheck {
         if (installed("anima")) {
             pickModel("Anima")
             openStepsPanel()
-            scrollTo(By.res("steps-slider"), "the steps slider")
-            assertTrue("Anima shows no negative prompt", !device.hasObject(By.res("negative")))
-            assertTrue("Anima shows no guidance slider", !device.hasObject(By.res("guidance")))
+            // every model has guidance on the AI chip; the graphics-chip copies have none yet
+            if (GpuEngine.usesGpu(ctx, "anima")) {
+                scrollTo(By.res("steps-slider"), "the steps slider")
+                assertTrue("Anima on the graphics chip shows no negative prompt", !device.hasObject(By.res("negative")))
+                assertTrue("Anima on the graphics chip shows no guidance slider", !device.hasObject(By.res("guidance")))
+            } else {
+                scrollTo(By.res("guidance"), "Anima's guidance slider")
+                scrollTo(By.res("negative"), "Anima's negative prompt box")
+            }
         }
         for (id in listOf("moss", "moss-base")) {
             if (!installed(id) || GpuEngine.usesGpu(ctx, id)) continue
@@ -486,7 +492,7 @@ class ReleaseCheck {
             Thread.sleep(400)
             val g = Regex("Guidance: ([0-9.]+)").find(need(By.textStartsWith("Guidance: "), "the guidance value").text)!!.groupValues[1].toFloat()
             assertTrue("${c.name}: guidance above 1 after the tap ($g)", g > 1f)
-            val job = draw(id, minutes = if (id == "moss") 10 else 40)
+            val job = draw(id, minutes = 10)   // waitForJob gives MOSS Base its longer time
             assertEquals("${c.name}: the job's guidance", g, job.guidance, 0.05f)
             assertEquals("${c.name}: the job's negative prompt", "blurry, extra text", job.negative)
             scrollTo(By.text("Usual"), "the Usual button").click()
