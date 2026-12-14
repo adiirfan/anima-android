@@ -85,10 +85,10 @@ class GpuParityCheck {
                 store.setRunsOnGpu(ctx, true)
                 GpuEngine.setEngineChoice(ctx, s.engine)
                 val fallbacks = GpuEngine.vulkanFallbacks
-                val j = Job("parity-$label", System.currentTimeMillis(), s.model, "qwen", prompt(s), 42L, 0, 0, 0, 1f, 0.5f,
+                val j = Job("parity-$label", System.currentTimeMillis(), s.model, "qwen", prompt(s), 42L, if (s.model == "anima") 8 else 0, 0, 0, 1f, 0.5f,
                     if (s.edit) args.getString("source") ?: error("edits need -e source") else null, "create",
                     loras = listOfNotNull(s.lora?.let { LoraUse(it, 1f) }), guidance = s.guidance,
-                    negative = "blurry, low quality, watermark, text")
+                    negative = "blurry, low quality, watermark, text")   // Anima's jobs carry their step count (the app's default 8)
                 val t0 = System.currentTimeMillis()
                 val r = runCatching { Drawer.draw(ctx, j) { _, _ -> } }
                 val ms = System.currentTimeMillis() - t0
