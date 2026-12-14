@@ -142,7 +142,13 @@ class CreateState {
         saved("anima")?.let { animaPrompt = it }; saved("klein")?.let { kleinPrompt = it }; saved("krea")?.let { kreaPrompt = it }; saved("qwen")?.let { qwenPrompt = it }
         saved("fibo")?.let { fiboPrompt = it }; saved("moss")?.let { mossPrompt = it }; saved("moss-base")?.let { mossBasePrompt = it }; saved("ideogram")?.let { ideogramPrompt = it }; saved("wan")?.let { wanPrompt = it }
     }
-    var edit by mutableStateOf<Bitmap?>(null)  // Klein / Qwen: the picture to change (cropped per size); null = new picture
+    // Klein / Qwen / Fibo / Ideogram / Wan: the picture to change or animate; null = new picture. A new one starts with
+    // its frame (the part used) in the centre.
+    private var editPic by mutableStateOf<Bitmap?>(null)
+    var edit: Bitmap?
+        get() = editPic
+        set(v) { editPic = v; editCrop = CropBox() }
+    var editCrop by mutableStateOf(CropBox())
     var seed by mutableStateOf(Random.nextLong(0, 1_000_000_000))
     var seedLocked by mutableStateOf(false)  // the user typed a seed: keep it for the next jobs too
     var shownJob by mutableStateOf<String?>(null)  // the finished queue job shown on the Create screen
@@ -171,7 +177,11 @@ class CreateState {
     var memoryMode by mutableIntStateOf(1)
     var tier by mutableIntStateOf(0)    // index into SIZE_TIERS
     var shape by mutableIntStateOf(0)   // index into SHAPES
-    var guide by mutableStateOf<Bitmap?>(null)  // the guide picture as picked (shown small, cropped per size)
+    private var guidePic by mutableStateOf<Bitmap?>(null)  // Anima's guide picture as picked
+    var guide: Bitmap?
+        get() = guidePic
+        set(v) { guidePic = v; guideCrop = CropBox() }
+    var guideCrop by mutableStateOf(CropBox())
     var guideStrength by mutableStateOf(1f)
     var guideEnd by mutableStateOf(0.5f)
     var genW by mutableIntStateOf(512)  // size of the last generated picture (the upscale input)
@@ -253,6 +263,12 @@ fun kleinTier(ctx: android.content.Context) = if (GpuEngine.useForKlein(ctx) || 
 /** Klein's 8 Elite Gen 5 AI-chip build draws 768x768 only (three shapes in one piece would not pack). */
 fun kleinSquareOnly(ctx: android.content.Context) = !GpuEngine.useForKlein(ctx) && Chip.kind == Chip.Kind.ELITE_GEN5
 
+/** The size a job of [model] draws at, from the chosen size [tier] and [shape] (the big models and Klein's builds have
+ *  their own); the picture-to-edit frame takes its shape from this too. */
+fun jobSize(ctx: android.content.Context, model: String, tier: Int, shape: Int): Pair<Int, Int> =
+    if (model in BIG_MODELS) 768 to 768
+    else pictureSize(if (model == "klein") kleinTier(ctx) else tier, if (model == "klein" && kleinSquareOnly(ctx)) 0 else shape)
+
 /** [tier, shape] of a picture size, or null if it is not one of ours. */
 fun sizeIndex(w: Int, h: Int): Pair<Int, Int>? {
     SIZES.forEachIndexed { t, row -> row.forEachIndexed { k, wh -> if (wh == w to h) return t to k } }
@@ -276,15 +292,25 @@ class MainActivity : ComponentActivity() {
     // test builds only, when files/test-shortcut exists (made over the cable with run-as): `--es draw <model>
     // --es prompt "<text>" [--el seed N] [--ei steps N] [--ei tier N] [--es source <file in the queue folder>]
     // [--es sampler <name>] [--es scheduler <name>] [--es loras "<file>:<strength>,..."]
-    // [--ef guidance N] [--es negative "<text>"]` adds one
-    // picture to the queue, to check every model from the computer
+    // [--ef guidance N] [--es negative "<text>"] [--es crop "<cx>,<cy>,<zoom>"]` adds one
+    // picture to the queue, to check every model from the computer. crop: only that frame of the source is used, as the
+    // Create screen's frame does.
     private fun testDraw(intent: android.content.Intent) {
         if (!BuildConfig.DEBUG || !File(filesDir, "test-shortcut").exists()) return
         val model = intent.getStringExtra("draw") ?: return
         val id = java.util.UUID.randomUUID().toString().take(12)
+        val crop = intent.getStringExtra("crop")?.split(",")?.map { it.trim().toFloat() }
+        val source = intent.getStringExtra("source")?.let { name ->
+            if (crop == null) name else {
+                val (w, h) = jobSize(this, model, intent.getIntExtra("tier", 0), 0)
+                val src = android.graphics.BitmapFactory.decodeFile(File(Queue.dir(this), name).absolutePath)
+                val part = cropTo(src, w.toFloat() / h, CropBox(crop[0], crop[1], crop[2]))
+                "$id-src.png".also { File(Queue.dir(this), it).outputStream().use { o -> part.compress(Bitmap.CompressFormat.PNG, 100, o) } }
+            }
+        }
         Queue.store.add(Job(id, System.currentTimeMillis(), model, "qwen", intent.getStringExtra("prompt") ?: "a cat",
             intent.getLongExtra("seed", 42L), intent.getIntExtra("steps", if (model == "anima") 8 else 0), intent.getIntExtra("tier", 0), 0,
-            1f, 0.5f, intent.getStringExtra("source"), "create",
+            1f, 0.5f, source, "create",
             sampler = intent.getStringExtra("sampler") ?: "", scheduler = intent.getStringExtra("scheduler") ?: "",
             loras = (intent.getStringExtra("loras") ?: "").split(",").filter { it.isNotBlank() }.map {
                 LoraUse(it.substringBefore(":"), it.substringAfter(":", "1").toFloat()) },
@@ -657,6 +683,17 @@ fun Create(
     val wan = s.model == "wan"
     val big = s.model in BIG_MODELS   // one 768x768 size, no size or memory choices
     val anima = s.model == "anima"
+    // the chosen picture's frame: the shape of the result, and which frame screen is open ("edit", "guide" or none)
+    val cropAspect = jobSize(ctx, s.model, s.tier, s.shape).let { (w, h) -> w.toFloat() / h }
+    var cropping by remember { mutableStateOf<String?>(null) }
+    cropping?.let { which ->
+        val pic = if (which == "edit") s.edit else s.guide
+        if (pic == null) cropping = null
+        else CropDialog(pic, cropAspect, if (which == "edit") s.editCrop else s.guideCrop) { b ->
+            if (b != null) { if (which == "edit") s.editCrop = b else s.guideCrop = b }
+            cropping = null
+        }
+    }
     // the Small Qwen download reads prompts with the 2B and cannot edit pictures
     val qwenSmall = qwen && remember(installed) { ModelStore.QWEN.installed(ctx) == "small" }
     // the graphics-chip Qwen only draws from text: its download has no picture encoder or picture-reading reader
@@ -768,23 +805,24 @@ fun Create(
                     Note(if (wan) "Picture to animate: it becomes the first frame" else if (fibo) "Picture to edit: Fibo changes it as you describe"
                         else "Picture to edit (optional): ${if (klein) "Klein" else "Qwen"} changes it as you describe")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        s.edit?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp).clip(corners(10.dp)), contentScale = ContentScale.Crop) }
+                        s.edit?.let { FramedThumb(it, cropAspect, s.editCrop, enabled = !s.busy, tag = "edit-thumb") { cropping = "edit" } }
                         DashedButton(if (s.edit == null) "Choose picture" else "Change", AppIcons.Gallery, enabled = !s.busy) {
                             pickEdit.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                         if (s.edit != null) TextButton(onClick = { s.edit = null }, enabled = !s.busy) { Text("Remove", maxLines = 1) }
                     }
-                    if (s.edit != null) Note((if (big) "It is cropped to a square." else "It is cropped to the shape below.") +
+                    if (s.edit != null) Note((if (big) "A square part is used: tap the picture to choose which." else "A part in the shape below is used: tap the picture to choose which.") +
                         if (wan) " Describe the movement, e.g. \"she waves and laughs\"." else " Describe the change, e.g. \"make her hair red\".")
                 }
                 if (anima) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        s.guide?.let { Image(it.asImageBitmap(), null, Modifier.size(64.dp).clip(corners(10.dp)), contentScale = ContentScale.Crop) }
+                        s.guide?.let { FramedThumb(it, cropAspect, s.guideCrop, enabled = !s.busy, tag = "guide-thumb") { cropping = "guide" } }
                         DashedButton(if (s.guide == null) "Guide picture" else "Change", AppIcons.Gallery, enabled = !s.busy) {
                             pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                         if (s.guide != null) TextButton(onClick = { s.guide = null }, enabled = !s.busy) { Text("Remove", maxLines = 1) }
                     }
                     if (s.guide == null) Note("Optional: the layout and pose follow it, the prompt decides the rest.")
                     else {
+                        Note("Tap the picture to choose the part to use.")
                         Note("How closely to follow it: %.1f".format(s.guideStrength))
                         PaperSlider(s.guideStrength, { s.guideStrength = (it * 10).toInt() / 10f }, valueRange = 0.2f..1.5f, enabled = !s.busy)
                         Note("For how much of the drawing: %d%%".format((s.guideEnd * 100).toInt()))

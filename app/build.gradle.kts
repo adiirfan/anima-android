@@ -56,8 +56,13 @@ dependencies {
     testImplementation("org.json:json:20240303")   // Android's org.json is a stub in JVM tests
     // the on-phone release check (androidTest/ReleaseCheck.kt): taps through the real app like a person
     androidTestImplementation("androidx.test:runner:1.6.2")
+    // the frame screen's check (androidTest/CropCheck.kt) drags and pinches the real editor
+    androidTestImplementation(platform("androidx.compose:compose-bom-alpha:2026.07.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")   // 3.6 cannot send touches on Android 17
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
-    androidTestImplementation("androidx.test.espresso:espresso-intents:3.6.1")   // hands the photo picker a test picture
+    androidTestImplementation("androidx.test.espresso:espresso-intents:3.7.0")   // hands the photo picker a test picture
 }

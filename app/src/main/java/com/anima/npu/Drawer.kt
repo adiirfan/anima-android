@@ -54,8 +54,7 @@ object Drawer {
         }
         if (err != null) error("Could not start: $err")
         // Klein: 512 with the 8 Elite AI-chip build, 768 on Gen 5 and on the graphics chip (see kleinTier)
-        val kleinTier = kleinTier(ctx)
-        val (w, h) = if (j.model in BIG_MODELS) 768 to 768 else pictureSize(if (j.model == "klein") kleinTier else j.tier, if (j.model == "klein" && kleinSquareOnly(ctx)) 0 else j.shape)
+        val (w, h) = jobSize(ctx, j.model, j.tier, j.shape)
         val src = j.sourceFile?.let { BitmapFactory.decodeFile(File(Queue.dir(ctx), it).absolutePath) }
         // steps, sampler and noise levels: the model's own unless the job chose others
         val plan = DrawSettings.plan(ctx, j, w, h)

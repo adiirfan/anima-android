@@ -56,7 +56,9 @@ fun enqueueFromCreate(ctx: Context, s: CreateState): Job {
     // a picture chosen for another model is not sent to one that cannot use it (the job would fail)
     val qwenEdits = ModelStore.QWEN.installed(ctx) != "small" && !GpuEngine.useForQwen(ctx)
     val pic = if (s.model == "anima") s.guide else s.edit?.takeIf { takesPicture(s.model, qwenEdits) }
-    val src = pic?.let { b ->
+    // only the framed part is saved: the drawing scales it, its own centre cut then removes nothing
+    val (w, h) = jobSize(ctx, s.model, s.tier, s.shape)
+    val src = pic?.let { cropTo(it, w.toFloat() / h, if (s.model == "anima") s.guideCrop else s.editCrop) }?.let { b ->
         val name = "$id-src.png"
         File(Queue.dir(ctx), name).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         name
