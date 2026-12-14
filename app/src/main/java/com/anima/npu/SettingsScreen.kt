@@ -58,6 +58,13 @@ fun SettingsScreen(onSetup: () -> Unit) {
                 }
                 Icon(AppIcons.Chevron, null, tint = p.muted)
             }
+            PaperRow {
+                Column(Modifier.weight(1f)) {
+                    RowTitle("Download through hf-mirror.com")
+                    Note("For places where Hugging Face cannot be reached, such as mainland China.")
+                }
+                Switch(Mirror.on(ctx), { Mirror.set(ctx, it) }, colors = paperSwitchColors())
+            }
 
             // (setting, label, what it means): the memory each one takes; no speeds, they differ between phones
             val choices = listOf(
