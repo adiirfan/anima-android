@@ -29,8 +29,8 @@ The larger models need a lot of memory and are much slower on older phones.
 | **Wan 2.2 5B** | Turns a picture into a short moving clip (768×768, 96 frames), saved as MP4 | about 2½ min |
 
 \* Measured on an iQOO 13 and a Samsung S25 Edge, both Snapdragon 8 Elite, on the neural unit.
-† Measured on a Galaxy Z Fold with the Snapdragon 8 Elite Gen 5, on the neural unit. MOSS Base and Ideogram run on
-the neural unit of the 8 Elite and 8 Elite Gen 5 only.
+† Measured on a Galaxy Z Fold with the Snapdragon 8 Elite Gen 5, on the neural unit. On other phones MOSS Base and
+Ideogram draw on the graphics chip, much more slowly.
 
 - **Queue.** Pictures wait in a queue that keeps drawing in the background, with a progress notification and a
   "Picture ready" notification for each one.
@@ -38,7 +38,7 @@ the neural unit of the 8 Elite and 8 Elite Gen 5 only.
   smaller Qwen3.5 0.8B) on the same phone, through llama.cpp's Hexagon backend. Phones without an 8 Elite chip chat
   with Qwen3.5 0.8B on the processor. Ask it for a picture and it picks
   Anima or Qwen-Image, writes the prompt, adds it to the queue, and shows the picture in the conversation.
-- **Guidance and negative prompt.** Every model drawing on the neural unit has a guidance setting and a box for what
+- **Guidance and negative prompt.** Every picture model, on the neural unit or the graphics chip, has a guidance setting and a box for what
   to keep out of the picture. It is off (1) by default on the fast models; raised, each step draws twice, so a
   picture takes about twice as long, and above about 1.5 pictures can look burnt. MOSS Base uses it by default (3).
 - **Updates.** The app updates itself from this repo's releases.
@@ -65,7 +65,7 @@ want and they download side by side; Settings opens the same screen later.
 
 The compiled neural-unit files only run on the chip they were built for, so the app picks the right repo for the
 phone. Most picture models also have a graphics-chip build, offered next to the neural-unit one on the Models screen
-("Draws on"); MOSS Base and Ideogram are neural-unit only for now. A build that isn't available for a phone is shown greyed out, not hidden.
+("Draws on"). A build that isn't available for a phone is shown greyed out, not hidden.
 
 | Model | Snapdragon 8 Elite | Snapdragon 8 Elite Gen 5 | Graphics chip |
 |---|---|---|---|
@@ -75,8 +75,8 @@ phone. Most picture models also have a graphics-chip build, offered next to the 
 | Qwen-Image 2.1 | [qwen-image-2.1-qnn-8elite](https://huggingface.co/sebekblessing/qwen-image-2.1-qnn-8elite) | [qwen-image-2.1-qnn-8elite-gen5](https://huggingface.co/sebekblessing/qwen-image-2.1-qnn-8elite-gen5) | [qwen-image-2.1-gpu](https://huggingface.co/sebekblessing/qwen-image-2.1-gpu) (pictures only, no edits) |
 | Fibo 2.0 | [fibo-qnn-8elite](https://huggingface.co/sebekblessing/fibo-qnn-8elite) | [fibo-qnn-8elite-gen5](https://huggingface.co/sebekblessing/fibo-qnn-8elite-gen5) | [fibo-gpu](https://huggingface.co/sebekblessing/fibo-gpu) |
 | MOSS-Image | [moss-qnn-8elite](https://huggingface.co/sebekblessing/moss-qnn-8elite) | [moss-qnn-8elite-gen5](https://huggingface.co/sebekblessing/moss-qnn-8elite-gen5) | [moss-gpu](https://huggingface.co/sebekblessing/moss-gpu) |
-| MOSS Base | [moss-base-qnn-8elite](https://huggingface.co/sebekblessing/moss-base-qnn-8elite) | [moss-base-qnn-8elite-gen5](https://huggingface.co/sebekblessing/moss-base-qnn-8elite-gen5) | none yet |
-| Ideogram 4.6 dev | [ideogram-4.6-qnn-8elite](https://huggingface.co/sebekblessing/ideogram-4.6-qnn-8elite) (not yet tried on a phone) | [ideogram-4.6-qnn-8elite-gen5](https://huggingface.co/sebekblessing/ideogram-4.6-qnn-8elite-gen5) | none yet |
+| MOSS Base | [moss-base-qnn-8elite](https://huggingface.co/sebekblessing/moss-base-qnn-8elite) | [moss-base-qnn-8elite-gen5](https://huggingface.co/sebekblessing/moss-base-qnn-8elite-gen5) | [moss-base-gpu](https://huggingface.co/sebekblessing/moss-base-gpu) |
+| Ideogram 4.6 dev | [ideogram-4.6-qnn-8elite](https://huggingface.co/sebekblessing/ideogram-4.6-qnn-8elite) (not yet tried on a phone) | [ideogram-4.6-qnn-8elite-gen5](https://huggingface.co/sebekblessing/ideogram-4.6-qnn-8elite-gen5) | [ideogram-4.6-gpu](https://huggingface.co/sebekblessing/ideogram-4.6-gpu) |
 | Wan 2.2 5B | [wan22-qnn-8elite](https://huggingface.co/sebekblessing/wan22-qnn-8elite) | [wan22-qnn-8elite-gen5](https://huggingface.co/sebekblessing/wan22-qnn-8elite-gen5) | [wan22-gpu](https://huggingface.co/sebekblessing/wan22-gpu) |
 
 The chat models are plain llama.cpp files that run on both chips:
