@@ -63,6 +63,10 @@ Made on Snapdragon 8 Elite Gen 5 phones, with the prompts below, and shown here 
 On first launch a setup screen lists the models this phone can run, with their download sizes. Tick the ones you
 want and they download side by side; Settings opens the same screen later.
 
+If Hugging Face cannot be reached from your network, there is a **"Download through hf-mirror.com"** switch on the
+setup screen and in Settings. It sends model downloads through hf-mirror.com instead of huggingface.co (only the
+Hugging Face addresses are changed) and is off by default.
+
 The compiled neural-unit files only run on the chip they were built for, so the app picks the right repo for the
 phone. Most picture models also have a graphics-chip build, offered next to the neural-unit one on the Models screen
 ("Draws on"). A build that isn't available for a phone is shown greyed out, not hidden.
