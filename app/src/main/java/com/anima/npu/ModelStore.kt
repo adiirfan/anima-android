@@ -88,17 +88,32 @@ class ModelStore(
     fun active(ctx: Context): ModelStore = if (runsOnGpu(ctx)) gpu ?: this else this   // chat models: same files, no twin
 
     companion object {
+        // cuts off list fetches that run past their overall deadline (see fetchSmall)
+        private val deadlines = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "list-deadline").apply { isDaemon = true }
+        }
+
         /**
          * Reads a small file (a model list) at [url] over the app's own connection. Gives up when the server says
-         * nothing for [timeoutMs], or after [maxHops] redirects; any status but 200 is an error naming the status.
+         * nothing for [timeoutMs], when the whole fetch passes [totalMs], or after [maxHops] redirects; any status but
+         * 200 is an error naming the status. The overall limit matters on Android: its connection tries each of a
+         * server's addresses in turn, each with the full [timeoutMs], so a blocked route otherwise waits minutes.
          * Redirects are followed here, 308 included, because not every Android version's connection follows those.
          */
-        internal fun fetchSmall(url: String, timeoutMs: Int = 20_000, maxHops: Int = 5, maxBytes: Int = 4 shl 20): String {
+        internal fun fetchSmall(url: String, timeoutMs: Int = 15_000, totalMs: Long = 30_000, maxHops: Int = 5,
+                                maxBytes: Int = 4 shl 20): String {
+            val end = System.nanoTime() + totalMs * 1_000_000
+            val late = java.util.concurrent.atomic.AtomicBoolean(false)
             var u = url
             repeat(maxHops + 1) {
+                val left = (end - System.nanoTime()) / 1_000_000
+                if (left <= 0) error("no answer from the server within ${totalMs / 1000} s")
                 val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                // closing the connection from another thread is what stops a connect or read in progress
+                val cut = deadlines.schedule({ late.set(true); c.disconnect() }, left, java.util.concurrent.TimeUnit.MILLISECONDS)
                 try {
-                    c.instanceFollowRedirects = false; c.connectTimeout = timeoutMs; c.readTimeout = timeoutMs
+                    val limit = minOf(timeoutMs.toLong(), left).toInt().coerceAtLeast(1)
+                    c.instanceFollowRedirects = false; c.connectTimeout = limit; c.readTimeout = limit
                     val code = c.responseCode
                     val loc = c.getHeaderField("Location")
                     if (code in 300..399 && loc != null) { u = java.net.URI(u).resolve(loc).toString(); return@repeat }
@@ -110,10 +125,14 @@ class ModelStore(
                             val n = s.read(buf); if (n < 0) break
                             out.write(buf, 0, n)
                             if (out.size() > maxBytes) error("the list at $u is larger than expected")
+                            if (System.nanoTime() > end) error("no answer from the server within ${totalMs / 1000} s")
                         }
                     }
                     return out.toString("UTF-8")
-                } finally { c.disconnect() }
+                } catch (e: Exception) {
+                    if (late.get()) error("no answer from the server within ${totalMs / 1000} s")
+                    throw e
+                } finally { cut.cancel(false); c.disconnect() }
             }
             error("too many redirects from $url")
         }
