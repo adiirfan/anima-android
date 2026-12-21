@@ -51,6 +51,8 @@ internal val MODEL_ABOUT = mapOf(
     "smallchat" to "A much smaller chat model for phones short of memory. Less clever than Ling.",
 )
 
+private const val GETTING_LISTS = "Getting the model lists…"
+
 /** Shown instead of the Create and Chat screens on a phone whose chip has no build of the models. */
 @Composable
 fun DeviceNotSupported(modifier: Modifier = Modifier) {
@@ -92,7 +94,7 @@ fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
         // each model's default build: the AI chip when this phone has one the model is built for, else the graphics chip
         val all = (ModelStore.SETUP_PICTURE + ModelStore.chatHere).map { it.active(ctx) }
         val manifests = remember { mutableStateMapOf<String, ModelStore.Manifest>() }
-        var listStatus by remember { mutableStateOf("Getting the model lists…") }
+        var listStatus by remember { mutableStateOf(GETTING_LISTS) }
         // nothing ticked until the user picks; Anima is the one most people want, so it starts ticked
         val chosen = remember { mutableStateMapOf(ModelStore.byId(if (Chip.supported || Chip.animaOnly) "anima" else "moss").active(ctx).id to true) }
         var started by remember { mutableStateOf(Installer.tasks.isNotEmpty()) }
@@ -101,7 +103,7 @@ fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
         val onMirror = { listsAsked++ }
 
         LaunchedEffect(listsAsked) {
-            listStatus = "Getting the model lists…"
+            listStatus = GETTING_LISTS
             // all the lists at once (each is a few kilobytes); a cached one stands in when offline
             val failed = coroutineScope {
                 all.filter { it.available }.map { st ->
@@ -134,7 +136,7 @@ fun SetupScreen(firstRun: Boolean, onDone: () -> Unit) {
                         Text(when {
                             !st.available -> "Not available for ${Chip.label} yet"
                             have -> "Downloaded"
-                            size == null -> if (listStatus.isEmpty()) "Getting the size…" else "Not available right now"
+                            size == null -> if (listStatus == GETTING_LISTS) "Getting the size…" else "Not available right now"
                             else -> "Download: ${gb(size)}"
                         }, style = MaterialTheme.typography.bodySmall)
                         Installer.task(st.id)?.let { t ->

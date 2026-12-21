@@ -88,6 +88,55 @@ class ModelStore(
     fun active(ctx: Context): ModelStore = if (runsOnGpu(ctx)) gpu ?: this else this   // chat models: same files, no twin
 
     companion object {
+        // cuts off list fetches that run past their overall deadline (see fetchSmall)
+        private val deadlines = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "list-deadline").apply { isDaemon = true }
+        }
+
+        /**
+         * Reads a small file (a model list) at [url] over the app's own connection. Gives up when the server says
+         * nothing for [timeoutMs], when the whole fetch passes [totalMs], or after [maxHops] redirects; any status but
+         * 200 is an error naming the status. The overall limit matters on Android: its connection tries each of a
+         * server's addresses in turn, each with the full [timeoutMs], so a blocked route otherwise waits minutes.
+         * Redirects are followed here, 308 included, because not every Android version's connection follows those.
+         */
+        internal fun fetchSmall(url: String, timeoutMs: Int = 15_000, totalMs: Long = 30_000, maxHops: Int = 5,
+                                maxBytes: Int = 4 shl 20): String {
+            val end = System.nanoTime() + totalMs * 1_000_000
+            val late = java.util.concurrent.atomic.AtomicBoolean(false)
+            var u = url
+            repeat(maxHops + 1) {
+                val left = (end - System.nanoTime()) / 1_000_000
+                if (left <= 0) error("no answer from the server within ${totalMs / 1000} s")
+                val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                // closing the connection from another thread is what stops a connect or read in progress
+                val cut = deadlines.schedule({ late.set(true); c.disconnect() }, left, java.util.concurrent.TimeUnit.MILLISECONDS)
+                try {
+                    val limit = minOf(timeoutMs.toLong(), left).toInt().coerceAtLeast(1)
+                    c.instanceFollowRedirects = false; c.connectTimeout = limit; c.readTimeout = limit
+                    val code = c.responseCode
+                    val loc = c.getHeaderField("Location")
+                    if (code in 300..399 && loc != null) { u = java.net.URI(u).resolve(loc).toString(); return@repeat }
+                    if (code != 200) error("the server answered $code for $u")
+                    val out = java.io.ByteArrayOutputStream()
+                    c.inputStream.use { s ->
+                        val buf = ByteArray(64 shl 10)
+                        while (true) {
+                            val n = s.read(buf); if (n < 0) break
+                            out.write(buf, 0, n)
+                            if (out.size() > maxBytes) error("the list at $u is larger than expected")
+                            if (System.nanoTime() > end) error("no answer from the server within ${totalMs / 1000} s")
+                        }
+                    }
+                    return out.toString("UTF-8")
+                } catch (e: Exception) {
+                    if (late.get()) error("no answer from the server within ${totalMs / 1000} s")
+                    throw e
+                } finally { cut.cancel(false); c.disconnect() }
+            }
+            error("too many redirects from $url")
+        }
+
         private const val HF = "https://huggingface.co/sebekblessing"
         // the chat models are plain llama.cpp files that run on either chip: one repo of their own
         private const val CHAT = "$HF/anima-chat-models/resolve/main"
@@ -329,14 +378,6 @@ class ModelStore(
         return out
     }
 
-    /** Where Android saved download [id], if it says. */
-    private fun localFile(ctx: Context, id: Long): File? =
-        dm(ctx).query(DownloadManager.Query().setFilterById(id)).use { c ->
-            if (!c.moveToFirst()) return null
-            val u = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)) ?: return null
-            Uri.parse(u).path?.let { File(it) }?.takeIf { it.isFile }
-        }
-
     private suspend fun waitFor(ctx: Context, ids: List<Long>, onBytes: (Long) -> Unit) {
         while (true) {
             val q = query(ctx, ids)
@@ -348,18 +389,23 @@ class ModelStore(
         }
     }
 
-    /** Fetches the current manifest from Hugging Face (through DownloadManager) and caches it. */
+    /**
+     * Fetches the current manifest from Hugging Face (or the mirror) and caches it. The app reads the list itself rather
+     * than through Android's download service: that service waits without end when it cannot reach the server (it
+     * can also take a different network route than the app, e.g. outside a VPN that covers only this app), which left
+     * the download screen on "Checking…" for good. Here a blocked route fails within the time limit.
+     */
     suspend fun fetchManifest(ctx: Context): Manifest {
-        modelDir(ctx).mkdirs()
+        val dir = modelDir(ctx).apply { mkdirs() }
         val url = manifestUrl ?: error("$title is not available for ${Chip.label}")
-        // strays from checks that overlapped: Android saves under "manifest.json-1.part" when the name is taken
-        modelDir(ctx).listFiles()?.filter { Regex("manifest\\.json-\\d+\\.part").matches(it.name) }?.forEach { it.delete() }
-        val id = enqueue(ctx, url, "manifest.json.part", "$title model list", visible = false)
-        waitFor(ctx, listOf(id)) {}
-        // the file Android actually wrote (another check of the same model may have held the usual name)
-        val part = localFile(ctx, id) ?: File(modelDir(ctx), "manifest.json.part")
-        val m = parse(part.readText())
-        part.renameTo(manifestFile(ctx))
+        // strays from older app builds, which fetched the list through the download service
+        dir.listFiles()?.filter { Regex("manifest\\.json(-\\d+)?\\.part").matches(it.name) }?.forEach { it.delete() }
+        val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fetchSmall(Mirror.rewrite(ctx, url)) }
+        val m = parse(text)
+        // a file of its own first: two screens may check the same model at once
+        val part = File.createTempFile("manifest", ".tmp", dir)
+        part.writeText(text)
+        if (!part.renameTo(manifestFile(ctx))) part.delete()
         return m
     }
 
