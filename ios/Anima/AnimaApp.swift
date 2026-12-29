@@ -131,9 +131,11 @@ enum ReleaseVerifier {
         }
         log("MEM init fpMB=\(DeviceStats.footprintMB()) availMB=\(DeviceStats.availableMB()) physMB=\(DeviceStats.physicalMB()) thermal=\(DeviceStats.thermalName()) battery=\(dm0.battery)% state=\(dm0.state)")
 
-        // 1. Live HuggingFace manifest checks across all 9 repos
+        // 1. Live HuggingFace manifest checks across all 9 base + 2 ANE repos
         var mfOK = 0
+        var mfTotal = 0
         for m in ModelCatalog.all {
+            mfTotal += 1
             do {
                 let mf = try await ModelDownloader.shared.fetchManifest(for: m)
                 let v0 = mf.variants.first
@@ -143,8 +145,20 @@ enum ReleaseVerifier {
             } catch {
                 log("MANIFEST FAIL \(m.id) err=\(error.localizedDescription)")
             }
+            if let addon = m.aneAddon {
+                mfTotal += 1
+                do {
+                    let amf = try await ModelDownloader.shared.fetchANEManifest(for: m)
+                    let v0 = amf.variants.first
+                    let bytes = v0.map { amf.bytes(for: $0.id) } ?? 0
+                    log("MANIFEST OK \(addon.id) ver=\(amf.version) variants=\(amf.variants.count) size=\(ModelCatalog.formatGB(bytes))")
+                    mfOK += 1
+                } catch {
+                    log("MANIFEST FAIL \(addon.id) err=\(error.localizedDescription)")
+                }
+            }
         }
-        log("MANIFEST_SUMMARY \(mfOK)/\(ModelCatalog.all.count)")
+        log("MANIFEST_SUMMARY \(mfOK)/\(mfTotal)")
 
         // 2. Real Anima 512x512 4-step draw (base)
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -740,6 +754,62 @@ enum ModelBenchmarkRunner {
         log("MEM init fpMB=\(DeviceStats.footprintMB()) availMB=\(DeviceStats.availableMB()) physMB=\(DeviceStats.physicalMB()) free=\(ModelCatalog.formatGB(ModelCatalog.availableStorageBytes())) thermal=\(DeviceStats.thermalName()) bat=\(dm0.battery)%")
 
         for id in ids {
+            if id == "anima_ane_hf" {
+                guard let animaModel = ModelCatalog.byId("anima"),
+                      let addon = animaModel.aneAddon,
+                      await ensureInstalled(animaModel) else {
+                    log("MODEL SKIP anima_ane_hf (anima not installed)")
+                    continue
+                }
+                do {
+                    let aneMf = try await ModelDownloader.shared.fetchANEManifest(for: animaModel)
+                    let v0 = aneMf.variants.first
+                    let bytes = v0.map { aneMf.bytes(for: $0.id) } ?? 0
+                    log("ANE_MANIFEST OK \(addon.id) ver=\(aneMf.version) files=\(v0?.files.count ?? 0) size=\(ModelCatalog.formatGB(bytes))")
+                    if let kleinModel = ModelCatalog.byId("klein") {
+                        let kMf = try await ModelDownloader.shared.fetchANEManifest(for: kleinModel)
+                        let kv0 = kMf.variants.first
+                        let kbytes = kv0.map { kMf.bytes(for: $0.id) } ?? 0
+                        log("ANE_MANIFEST OK klein_ane ver=\(kMf.version) files=\(kv0?.files.count ?? 0) size=\(ModelCatalog.formatGB(kbytes))")
+                    }
+                    animaModel.deleteANEFiles()
+                    await MainActor.run { ModelDownloader.shared.refreshInstalledSync() }
+                    let tDl0 = DispatchTime.now().uptimeNanoseconds
+                    await MainActor.run { ModelDownloader.shared.startANE(model: animaModel, manifest: aneMf) }
+                    var lastStatus = ""
+                    while await MainActor.run(body: { ModelDownloader.shared.isRunning(addon.id) }) {
+                        let st = await MainActor.run { ModelDownloader.shared.tasks[addon.id]?.status ?? "" }
+                        if st != lastStatus {
+                            log("  ANE_DL \(st)")
+                            lastStatus = st
+                        }
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }
+                    let failed = await MainActor.run { ModelDownloader.shared.tasks[addon.id]?.failed ?? false }
+                    let finalStatus = await MainActor.run { ModelDownloader.shared.tasks[addon.id]?.status ?? "" }
+                    let dtDl = Double(DispatchTime.now().uptimeNanoseconds - tDl0) / 1e9
+                    let hasW8 = AnimaANEDrawer.hasModels(in: animaModel.directory) == "w8"
+                    let isInst = animaModel.isANEInstalled()
+                    log(String(format: "ANE_DL_RESULT failed=%@ hasW8=%@ isANEInstalled=%@ time=%.1fs status=%@",
+                               failed ? "true" : "false", hasW8 ? "true" : "false", isInst ? "true" : "false", dtDl, finalStatus))
+                    if !failed && hasW8 && isInst {
+                        unsetenv("ANIMA_FORCE_GPU")
+                        setenv("ANIMA_ANE_VARIANT", "w8", 1)
+                        _ = await runDrawCase(
+                            tag: "anima_ane_hf_512_4s",
+                            job: Job(id: "b_ane_hf_512_4", model: "anima",
+                                     prompt: "masterpiece, best quality, safe, 1girl, solo, silver hair, smile, cherry blossoms, outdoors",
+                                     seed: 42, steps: 4, tier: 0, shape: 0, origin: "bench"),
+                            outPNG: "bench_anima_ane_hf_512_4s.png"
+                        )
+                        unsetenv("ANIMA_ANE_VARIANT")
+                    }
+                } catch {
+                    log("ANE_HF FAIL err=\(error.localizedDescription)")
+                }
+                AnimaEngine.reset()
+                continue
+            }
             if id == "anima_ane" {
                 guard let animaModel = ModelCatalog.byId("anima"), await ensureInstalled(animaModel) else {
                     log("MODEL SKIP anima_ane (anima not installed)")

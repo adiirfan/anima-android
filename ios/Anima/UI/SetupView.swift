@@ -43,7 +43,7 @@ public struct SetupView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Choose the models to download. Anima runs completely offline on your device's Metal GPU.")
+                        Text("Choose the models to download. Anima runs completely offline on your device's Metal GPU and Apple Neural Engine.")
                             .font(p.appFont(size: 14))
                             .foregroundStyle(p.muted)
 
@@ -171,10 +171,13 @@ public struct ModelsView: View {
 
     private let downloader = ModelDownloader.shared
     @State private var manifests: [String: ModelManifest] = [:]
+    @State private var aneManifests: [String: ModelManifest] = [:]
     @State private var checking = false
     @State private var checkMsg = ""
     @State private var freeBytes = ModelCatalog.availableStorageBytes()
+    @State private var availableMemBytes = MetalDrawer.availableMemoryBytes()
     @State private var deleteTarget: ModelInfo?
+    @State private var deleteANETarget: ModelInfo?
 
     public init() {}
 
@@ -225,7 +228,11 @@ public struct ModelsView: View {
                 if let cached = m.cachedManifest() {
                     manifests[m.id] = cached
                 }
+                if let cachedANE = m.cachedANEManifest() {
+                    aneManifests[m.id] = cachedANE
+                }
             }
+            availableMemBytes = MetalDrawer.availableMemoryBytes()
             await checkUpdates()
         }
         .confirmationDialog(
@@ -243,6 +250,22 @@ public struct ModelsView: View {
                 deleteTarget = nil
             }
             Button("Cancel", role: .cancel) { deleteTarget = nil }
+        }
+        .confirmationDialog(
+            "Remove ANE add-on for \(deleteANETarget?.title ?? "")?",
+            isPresented: Binding(get: { deleteANETarget != nil }, set: { if !$0 { deleteANETarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Remove ANE", role: .destructive) {
+                if let m = deleteANETarget {
+                    AnimaEngine.reset()
+                    m.deleteANEFiles()
+                    downloader.refreshInstalled()
+                    freeBytes = ModelCatalog.availableStorageBytes()
+                }
+                deleteANETarget = nil
+            }
+            Button("Cancel", role: .cancel) { deleteANETarget = nil }
         }
     }
 
@@ -318,6 +341,120 @@ public struct ModelsView: View {
                         }
                     }
                 }
+
+                if let addon = m.aneAddon {
+                    aneAddonSection(m, addon: addon, baseInstalled: installed)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func aneAddonSection(_ m: ModelInfo, addon: ANEAddonInfo, baseInstalled: Bool) -> some View {
+        let aneInstalled = downloader.isANEInstalled(m.id)
+        let aneMf = aneManifests[m.id]
+        let aneOutdated = (aneInstalled && aneMf != nil) ? m.aneOutdatedFiles(against: aneMf!) : []
+        let aneTask = downloader.tasks[addon.id]
+        let aneSizeText = aneMf.flatMap { mf in mf.variants.first.map { v in ModelCatalog.formatGB(mf.bytes(for: v.id)) } } ?? ""
+        let meetsMemory = addon.minAvailableBytes == 0 || availableMemBytes >= addon.minAvailableBytes
+
+        Divider()
+            .overlay(p.line.opacity(0.6))
+            .padding(.top, 2)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Apple Neural Engine (w8)")
+                        .font(p.appFont(size: 13, weight: .semibold))
+                        .foregroundStyle(p.text)
+                    Text(aneInstalled
+                         ? (aneOutdated.isEmpty ? "Installed · optional accelerator" : "Update available (\(aneOutdated.count) file\(aneOutdated.count == 1 ? "" : "s"))")
+                         : (aneSizeText.isEmpty ? "Optional accelerator" : "Optional · \(aneSizeText)"))
+                        .font(p.appFont(size: 11, weight: .medium))
+                        .foregroundStyle(aneInstalled && aneOutdated.isEmpty ? p.link : p.muted)
+                }
+                Spacer()
+                if let pageURL = addon.pageURL {
+                    Link(destination: pageURL) {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 14))
+                            .foregroundStyle(p.muted)
+                            .frame(width: 28, height: 28)
+                    }
+                }
+            }
+            Text(addon.summary)
+                .font(p.appFont(size: 11))
+                .foregroundStyle(p.muted)
+
+            if !meetsMemory && !aneInstalled {
+                Text("Requires ~6 GB RAM cap (re-sign with a paid Apple Developer account to enable Increased Memory Limit).")
+                    .font(p.appFont(size: 11))
+                    .foregroundStyle(p.bad)
+            }
+
+            if let aneTask, aneTask.running {
+                ProgressView(value: min(max(aneTask.fraction, 0), 1))
+                    .tint(p.accent)
+                HStack {
+                    Text(aneTask.status)
+                        .font(p.appFont(size: 11))
+                        .foregroundStyle(p.muted)
+                        .lineLimit(2)
+                    Spacer()
+                    PillButton("Cancel") { downloader.cancel(addon.id) }
+                }
+            } else {
+                if let aneTask, aneTask.failed {
+                    Text(aneTask.status)
+                        .font(p.appFont(size: 11))
+                        .foregroundStyle(p.bad)
+                }
+                if !baseInstalled {
+                    Text("Install \(m.title) first to add ANE acceleration.")
+                        .font(p.appFont(size: 11))
+                        .foregroundStyle(p.muted)
+                } else {
+                    FlowLayout(spacing: 6) {
+                        if !aneInstalled {
+                            PillButton("Download ANE", selected: meetsMemory, enabled: meetsMemory) {
+                                startANEDownload(m)
+                            }
+                        } else {
+                            if !aneOutdated.isEmpty {
+                                PillButton("Update ANE", selected: true) {
+                                    startANEDownload(m)
+                                }
+                            }
+                            PillButton("Redownload ANE") {
+                                startANEDownload(m)
+                            }
+                            PillButton("Remove ANE") {
+                                deleteANETarget = m
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func startANEDownload(_ m: ModelInfo) {
+        if let mf = aneManifests[m.id] {
+            downloader.startANE(model: m, manifest: mf) {
+                AnimaEngine.reset()
+            }
+        } else {
+            Task {
+                if let mf = try? await downloader.fetchANEManifest(for: m) {
+                    aneManifests[m.id] = mf
+                    downloader.startANE(model: m, manifest: mf) {
+                        AnimaEngine.reset()
+                    }
+                } else {
+                    checkMsg = "Could not load ANE manifest for \(m.title)."
+                }
             }
         }
     }
@@ -345,19 +482,32 @@ public struct ModelsView: View {
         checking = true
         checkMsg = ""
         freeBytes = ModelCatalog.availableStorageBytes()
+        availableMemBytes = MetalDrawer.availableMemoryBytes()
         var updates = 0
         var fails = 0
-        await withTaskGroup(of: (String, ModelManifest?).self) { group in
+        await withTaskGroup(of: (String, Bool, ModelManifest?).self) { group in
             for m in ModelCatalog.all {
                 group.addTask {
-                    (m.id, try? await downloader.fetchManifest(for: m))
+                    (m.id, false, try? await downloader.fetchManifest(for: m))
+                }
+                if m.aneAddon != nil {
+                    group.addTask {
+                        (m.id, true, try? await downloader.fetchANEManifest(for: m))
+                    }
                 }
             }
-            for await (id, mf) in group {
+            for await (id, isANE, mf) in group {
                 if let mf {
-                    manifests[id] = mf
-                    if let m = ModelCatalog.byId(id), !m.outdatedFiles(against: mf).isEmpty {
-                        updates += 1
+                    if isANE {
+                        aneManifests[id] = mf
+                        if let m = ModelCatalog.byId(id), !m.aneOutdatedFiles(against: mf).isEmpty {
+                            updates += 1
+                        }
+                    } else {
+                        manifests[id] = mf
+                        if let m = ModelCatalog.byId(id), !m.outdatedFiles(against: mf).isEmpty {
+                            updates += 1
+                        }
                     }
                 } else {
                     fails += 1

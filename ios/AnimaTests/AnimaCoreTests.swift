@@ -186,4 +186,45 @@ final class AnimaCoreTests: XCTestCase {
         XCTAssertNil(store.get("t_old"))
         XCTAssertNotNil(store.get("t_draw"))
     }
+
+    func testANEAddonCatalogAndSubdirManifest() throws {
+        let animaAddon = try XCTUnwrap(ModelCatalog.anima.aneAddon)
+        XCTAssertEqual(animaAddon.id, "anima_ane")
+        XCTAssertEqual(animaAddon.minAvailableBytes, 0)
+        XCTAssertTrue(animaAddon.manifestURL.absoluteString.contains("/anima-ane/resolve/main/manifest.json"))
+        XCTAssertEqual(animaAddon.bundleDirs, ["anima_ane_w8_p0.mlmodelc", "anima_ane_w8_p1.mlmodelc"])
+
+        let kleinAddon = try XCTUnwrap(ModelCatalog.klein.aneAddon)
+        XCTAssertEqual(kleinAddon.id, "klein_ane")
+        XCTAssertEqual(kleinAddon.minAvailableBytes, 4_600_000_000)
+        XCTAssertTrue(kleinAddon.manifestURL.absoluteString.contains("/klein-4b-ane/resolve/main/manifest.json"))
+        XCTAssertEqual(kleinAddon.bundleDirs.count, 5)
+
+        let json = """
+        {
+          "base": "https://huggingface.co/sebekblessing/anima-ane/resolve/main/",
+          "shared": [],
+          "variants": {
+            "ane_w8": {
+              "label": "Anima ANE w8",
+              "about": "Test",
+              "files": [
+                {
+                  "path": "files/anima_ane_w8_p0.mlmodelc/weights/weight.bin",
+                  "name": "anima_ane_w8_p0.mlmodelc/weights/weight.bin",
+                  "size": 1234,
+                  "sha256": "abc"
+                }
+              ]
+            }
+          },
+          "version": 1,
+          "notes": "Test"
+        }
+        """.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(ModelManifest.self, from: json)
+        XCTAssertEqual(decoded.variants.first?.id, "ane_w8")
+        XCTAssertEqual(decoded.variants.first?.files.first?.name, "anima_ane_w8_p0.mlmodelc/weights/weight.bin")
+        XCTAssertEqual(decoded.bytes(for: "ane_w8"), 1234)
+    }
 }

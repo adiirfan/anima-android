@@ -73,6 +73,20 @@ public struct ModelManifest: Codable, Sendable, Equatable {
     }
 }
 
+public struct ANEAddonInfo: Sendable, Equatable {
+    public let id: String
+    public let manifestURL: URL
+    public let minAvailableBytes: Int64
+    public let summary: String
+    public let bundleDirs: [String]
+
+    public var pageURL: URL? {
+        let s = manifestURL.absoluteString
+        guard let range = s.range(of: "/resolve/") else { return nil }
+        return URL(string: String(s[..<range.lowerBound]))
+    }
+}
+
 public struct ModelInfo: Sendable, Identifiable, Equatable {
     public let id: String
     public let title: String
@@ -82,6 +96,29 @@ public struct ModelInfo: Sendable, Identifiable, Equatable {
     public let subDir: String
     public let isChat: Bool
     public let isLoRAReady: Bool
+    public let aneAddon: ANEAddonInfo?
+
+    public init(
+        id: String,
+        title: String,
+        about: String,
+        licence: String,
+        manifestURL: URL,
+        subDir: String,
+        isChat: Bool,
+        isLoRAReady: Bool,
+        aneAddon: ANEAddonInfo? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.about = about
+        self.licence = licence
+        self.manifestURL = manifestURL
+        self.subDir = subDir
+        self.isChat = isChat
+        self.isLoRAReady = isLoRAReady
+        self.aneAddon = aneAddon
+    }
 
     public var pageURL: URL? {
         let s = manifestURL.absoluteString
@@ -172,6 +209,73 @@ public struct ModelInfo: Sendable, Identifiable, Equatable {
             }
         }
     }
+
+    public var aneManifestFile: URL { directory.appendingPathComponent("ane_manifest.json") }
+    public var aneVariantFile: URL { directory.appendingPathComponent("ane_variant.txt") }
+    public var aneInstalledFile: URL { directory.appendingPathComponent("ane_installed.json") }
+    public var aneVersionFile: URL { directory.appendingPathComponent("ane_version.txt") }
+
+    public func cachedANEManifest() -> ModelManifest? {
+        guard let data = try? Data(contentsOf: aneManifestFile) else { return nil }
+        return try? JSONDecoder().decode(ModelManifest.self, from: data)
+    }
+
+    public func installedANEShas() -> [String: String] {
+        guard let data = try? Data(contentsOf: aneInstalledFile),
+              let map = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return map
+    }
+
+    public func installedANEVersion() -> Int {
+        guard let raw = try? String(contentsOf: aneVersionFile, encoding: .utf8),
+              let v = Int(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return 1 }
+        return v
+    }
+
+    public func isANEInstalled() -> Bool {
+        guard let addon = aneAddon else { return false }
+        let fm = FileManager.default
+        let dirsOK = addon.bundleDirs.allSatisfy { name in
+            var isDir: ObjCBool = false
+            let path = directory.appendingPathComponent(name).path
+            return fm.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+        }
+        guard dirsOK else { return false }
+        let shas = installedANEShas()
+        if !shas.isEmpty {
+            return shas.keys.allSatisfy { fm.fileExists(atPath: directory.appendingPathComponent($0).path) }
+        }
+        return true
+    }
+
+    public func aneOutdatedFiles(against manifest: ModelManifest) -> [ModelFileInfo] {
+        guard isANEInstalled(), let v = manifest.variants.first else { return [] }
+        let have = installedANEShas()
+        let fm = FileManager.default
+        return (manifest.shared + v.files).filter { f in
+            let path = directory.appendingPathComponent(f.name).path
+            let sz = (try? fm.attributesOfItem(atPath: path))?[.size] as? Int64 ?? -1
+            if let old = have[f.name], old != f.sha256 { return true }
+            return sz != f.size && have[f.name] == nil
+        }
+    }
+
+    public func noteANEVersionIfCurrent(_ manifest: ModelManifest) {
+        if isANEInstalled() && manifest.version > installedANEVersion() && aneOutdatedFiles(against: manifest).isEmpty {
+            try? "\(manifest.version)".write(to: aneVersionFile, atomically: true, encoding: .utf8)
+        }
+    }
+
+    public func deleteANEFiles() {
+        guard let addon = aneAddon else { return }
+        let fm = FileManager.default
+        for name in addon.bundleDirs {
+            try? fm.removeItem(at: directory.appendingPathComponent(name))
+        }
+        try? fm.removeItem(at: aneVariantFile)
+        try? fm.removeItem(at: aneInstalledFile)
+        try? fm.removeItem(at: aneVersionFile)
+    }
 }
 
 public enum ModelCatalog {
@@ -194,14 +298,28 @@ public enum ModelCatalog {
         about: "Anime-style pictures from a prompt, in six sizes. The quickest to draw.",
         licence: "Anima is licensed for non-commercial use (CircleStone Labs Non-Commercial License). Pictures you make may be used for anything.",
         manifestURL: URL(string: "\(hf)/anima-gpu/resolve/main/manifest2.json")!,
-        subDir: "anima", isChat: false, isLoRAReady: true
+        subDir: "anima", isChat: false, isLoRAReady: true,
+        aneAddon: ANEAddonInfo(
+            id: "anima_ane",
+            manifestURL: URL(string: "\(hf)/anima-ane/resolve/main/manifest.json")!,
+            minAvailableBytes: 0,
+            summary: "Apple Neural Engine w8 (faster 512px draws)",
+            bundleDirs: AnimaANEDrawer.modelFiles(variant: "w8")
+        )
     )
     public static let klein = ModelInfo(
         id: "klein", title: "FLUX.2 klein 4B",
         about: "768px pictures from plain sentences, and edits your pictures.",
         licence: "FLUX.2 [klein] 4B is released by Black Forest Labs under the Apache 2.0 licence.",
         manifestURL: URL(string: "\(hf)/klein-4b-gpu/resolve/main/manifest2.json")!,
-        subDir: "klein", isChat: false, isLoRAReady: true
+        subDir: "klein", isChat: false, isLoRAReady: true,
+        aneAddon: ANEAddonInfo(
+            id: "klein_ane",
+            manifestURL: URL(string: "\(hf)/klein-4b-ane/resolve/main/manifest.json")!,
+            minAvailableBytes: 4_600_000_000,
+            summary: "Apple Neural Engine w8 (zero thermal throttle on 768px T2I; requires ~6 GB memory entitlement)",
+            bundleDirs: KleinANEDrawer.modelFiles
+        )
     )
     public static let krea = ModelInfo(
         id: "krea", title: "Krea 2 Turbo",

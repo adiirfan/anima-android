@@ -21,11 +21,16 @@ public final class ModelDownloader {
 
     public var tasks: [String: TaskState] = [:]
     public var installedVariants: [String: String] = [:]
+    public var installedANE: Set<String> = []
     public var installTick: Int = 0
     public var backgroundCompletionHandler: (() -> Void)?
 
     public func isInstalled(_ modelId: String) -> Bool {
         installedVariants[modelId] != nil
+    }
+
+    public func isANEInstalled(_ modelId: String) -> Bool {
+        installedANE.contains(modelId)
     }
 
     public var hasAnyInstalled: Bool {
@@ -38,22 +43,28 @@ public final class ModelDownloader {
 
     public func refreshInstalledSync() {
         var found: [String: String] = [:]
+        var foundANE: Set<String> = []
         for m in ModelCatalog.all {
             if let v = m.installedVariant() { found[m.id] = v }
+            if m.isANEInstalled() { foundANE.insert(m.id) }
         }
         installedVariants = found
+        installedANE = foundANE
     }
 
     public func refreshInstalled() {
         Task.detached(priority: .utility) { [weak self] in
             var found: [String: String] = [:]
+            var foundANE: Set<String> = []
             for m in ModelCatalog.all {
                 if let v = m.installedVariant() { found[m.id] = v }
+                if m.isANEInstalled() { foundANE.insert(m.id) }
             }
             await MainActor.run {
                 guard let self else { return }
-                if self.installedVariants != found {
+                if self.installedVariants != found || self.installedANE != foundANE {
                     self.installedVariants = found
+                    self.installedANE = foundANE
                     self.installTick += 1
                 }
             }
@@ -111,6 +122,74 @@ public final class ModelDownloader {
         try? data.write(to: model.ensureDirectory().appendingPathComponent("manifest.json"), options: .atomic)
         model.noteVersionIfCurrent(manifest)
         return manifest
+    }
+
+    public func fetchANEManifest(for model: ModelInfo) async throws -> ModelManifest {
+        guard let addon = model.aneAddon else {
+            throw NSError(domain: "AnimaDownload", code: 3,
+                          userInfo: [NSLocalizedDescriptionKey: "\(model.title) has no ANE add-on"])
+        }
+        var req = URLRequest(url: addon.manifestURL)
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 25
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw NSError(domain: "AnimaDownload", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) fetching \(model.title) ANE manifest"])
+        }
+        let manifest = try JSONDecoder().decode(ModelManifest.self, from: data)
+        try? data.write(to: model.ensureDirectory().appendingPathComponent("ane_manifest.json"), options: .atomic)
+        model.noteANEVersionIfCurrent(manifest)
+        return manifest
+    }
+
+    public func startANE(model: ModelInfo, manifest: ModelManifest, variantId: String? = nil, beforeSwap: (@Sendable () -> Void)? = nil) {
+        guard let addon = model.aneAddon else { return }
+        guard !isRunning(addon.id) else { return }
+        let vid = variantId ?? manifest.variants.first?.id ?? "ane_w8"
+        guard let variant = manifest.variant(vid) else { return }
+
+        let state = TaskState(id: addon.id)
+        tasks[addon.id] = state
+
+        let urlSession = self.session
+        let t = Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            do {
+                if model.isANEInstalled() {
+                    beforeSwap?()
+                }
+                try await self.installANE(model: model, addon: addon, manifest: manifest, variant: variant, session: urlSession)
+                await MainActor.run {
+                    guard let st = self.tasks[addon.id] else { return }
+                    st.fraction = 1.0
+                    st.status = "ANE ready."
+                    st.running = false
+                    st.failed = false
+                    self.activeTasks[addon.id] = nil
+                    self.installedANE.insert(model.id)
+                    self.installTick += 1
+                    self.refreshInstalled()
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    guard let st = self.tasks[addon.id] else { return }
+                    st.status = "Cancelled."
+                    st.running = false
+                    st.failed = true
+                    self.activeTasks[addon.id] = nil
+                }
+            } catch {
+                await MainActor.run {
+                    guard let st = self.tasks[addon.id] else { return }
+                    st.status = error.localizedDescription
+                    st.running = false
+                    st.failed = true
+                    self.activeTasks[addon.id] = nil
+                }
+            }
+        }
+        activeTasks[addon.id] = t
     }
 
     public func start(model: ModelInfo, manifest: ModelManifest, variantId: String? = nil, beforeSwap: (@Sendable () -> Void)? = nil) {
@@ -187,6 +266,7 @@ public final class ModelDownloader {
         for (idx, f) in need.enumerated() {
             try Task.checkCancellation()
             let partURL = dir.appendingPathComponent(f.name + ".part")
+            try fm.createDirectory(at: partURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let existingSize = (try? fm.attributesOfItem(atPath: partURL.path))?[.size] as? Int64 ?? -1
             if existingSize != f.size {
                 guard let url = URL(string: manifest.base + f.path) else {
@@ -234,6 +314,7 @@ public final class ModelDownloader {
         for f in need {
             let src = dir.appendingPathComponent(f.name + ".part")
             let dst = dir.appendingPathComponent(f.name)
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.removeItem(at: dst)
             try fm.moveItem(at: src, to: dst)
         }
@@ -243,11 +324,118 @@ public final class ModelDownloader {
         try "\(manifest.version)".write(to: model.versionFile, atomically: true, encoding: .utf8)
         try variant.id.write(to: model.variantFile, atomically: true, encoding: .utf8)
 
-        let keep = Set(wanted.map(\.name)).union(["manifest.json", "installed.json", "variant.txt", "version.txt"])
+        let topNames = wanted.map { f in
+            f.name.split(separator: "/").first.map(String.init) ?? f.name
+        }
+        let keep = Set(topNames)
+            .union(model.aneAddon?.bundleDirs ?? [])
+            .union([
+                "manifest.json", "installed.json", "variant.txt", "version.txt",
+                "ane_manifest.json", "ane_installed.json", "ane_variant.txt", "ane_version.txt",
+            ])
         if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
             for u in items where !keep.contains(u.lastPathComponent) && !u.lastPathComponent.hasSuffix(".part") {
                 try? fm.removeItem(at: u)
             }
+        }
+    }
+
+    private func installANE(
+        model: ModelInfo,
+        addon: ANEAddonInfo,
+        manifest: ModelManifest,
+        variant: ModelVariant,
+        session: URLSession
+    ) async throws {
+        let dir = model.ensureDirectory()
+        let fm = FileManager.default
+        let oldVariant = try? String(contentsOf: model.aneVariantFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let switching = oldVariant != variant.id
+        let wanted = manifest.shared + variant.files
+        let shas = model.installedANEShas()
+
+        let need = wanted.filter { f in
+            let fileURL = dir.appendingPathComponent(f.name)
+            let sz = (try? fm.attributesOfItem(atPath: fileURL.path))?[.size] as? Int64 ?? -1
+            let sameSha = shas[f.name].map { $0 == f.sha256 } ?? true
+            let isShared = manifest.shared.contains(f)
+            return !(sz == f.size && sameSha && (!switching || isShared))
+        }
+        let total = need.reduce(Int64(0)) { $0 + $1.size }
+        var completedBytes: Int64 = 0
+
+        for (idx, f) in need.enumerated() {
+            try Task.checkCancellation()
+            let partURL = dir.appendingPathComponent(f.name + ".part")
+            try fm.createDirectory(at: partURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let existingSize = (try? fm.attributesOfItem(atPath: partURL.path))?[.size] as? Int64 ?? -1
+            if existingSize != f.size {
+                guard let url = URL(string: manifest.base + f.path) else {
+                    throw NSError(domain: "AnimaDownload", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "Invalid file URL for \(f.name)"])
+                }
+                let baseBytes = completedBytes
+                let taskId = addon.id
+                let tempFile = try await delegateProxy.download(
+                    session: session,
+                    modelId: taskId,
+                    url: url,
+                    expectedBytes: f.size
+                ) { [weak self] fileDone in
+                    let done = baseBytes + fileDone
+                    let frac = total > 0 ? Double(done) / Double(total) : 1.0
+                    let msg = "Downloading ANE \(idx + 1)/\(need.count)… \(ModelCatalog.formatGB(done)) of \(ModelCatalog.formatGB(total))"
+                    Task { @MainActor in
+                        self?.tasks[taskId]?.fraction = frac
+                        self?.tasks[taskId]?.status = msg
+                    }
+                }
+                try? fm.removeItem(at: partURL)
+                try fm.moveItem(at: tempFile, to: partURL)
+            }
+
+            try Task.checkCancellation()
+            let taskId = addon.id
+            let checkFrac = total > 0 ? Double(completedBytes + f.size) / Double(total) : 1.0
+            let checkMsg = "Checking ANE \(idx + 1) of \(need.count)…"
+            await MainActor.run {
+                self.tasks[taskId]?.fraction = checkFrac
+                self.tasks[taskId]?.status = checkMsg
+            }
+            let gotSize = (try? fm.attributesOfItem(atPath: partURL.path))?[.size] as? Int64 ?? -1
+            let digest = try Self.sha256Hex(fileURL: partURL)
+            if gotSize != f.size || digest != f.sha256 {
+                try? fm.removeItem(at: partURL)
+                throw NSError(domain: "AnimaDownload", code: 2,
+                              userInfo: [NSLocalizedDescriptionKey: "\(f.name) arrived damaged — please download again"])
+            }
+            completedBytes += f.size
+        }
+
+        try? fm.removeItem(at: model.aneVariantFile)
+        for f in need {
+            let src = dir.appendingPathComponent(f.name + ".part")
+            let dst = dir.appendingPathComponent(f.name)
+            try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.removeItem(at: dst)
+            try fm.moveItem(at: src, to: dst)
+        }
+        let shaMap = Dictionary(uniqueKeysWithValues: wanted.map { ($0.name, $0.sha256) })
+        let shaData = try JSONEncoder().encode(shaMap)
+        try shaData.write(to: model.aneInstalledFile, options: .atomic)
+        try "\(manifest.version)".write(to: model.aneVersionFile, atomically: true, encoding: .utf8)
+        try variant.id.write(to: model.aneVariantFile, atomically: true, encoding: .utf8)
+
+        for bundleDir in addon.bundleDirs {
+            Self.removePartFiles(in: dir.appendingPathComponent(bundleDir))
+        }
+    }
+
+    private static func removePartFiles(in root: URL) {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil) else { return }
+        for case let u as URL in enumerator where u.lastPathComponent.hasSuffix(".part") {
+            try? fm.removeItem(at: u)
         }
     }
 
