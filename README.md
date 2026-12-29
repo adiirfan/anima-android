@@ -135,3 +135,18 @@ logged in:
   - `AppUpdate`, the self-update
 - `tools/*_cli.cpp` — command-line test programs that run a model on a phone over adb (built by
   `tools/build_cli.sh`).
+
+## iOS
+
+A native SwiftUI iOS 18+ app lives in [`ios/`](ios/README.md). It runs the same picture, video, and chat models
+on-device using Apple Metal 4 Neural Accelerators (plus optional Apple Neural Engine `w8` bundles for Anima and
+FLUX.2 [klein] 4B).
+
+- **Unsigned IPA:** Releases attach **`Anima-iOS-unsigned.ipa`** (plus `.sha256`) with no certificates, Team IDs,
+  provisioning profiles, or device identifiers included.
+- **Free sideloading (`~3.35 GB` RAM cap):** Sideload `Anima-iOS-unsigned.ipa` with AltStore, SideStore,
+  Sideloadly, Feather, or TrollStore. All 9 models run using automatic `pread()` weight streaming.
+- **Paid Apple Developer (unlock `~6.0 GiB` RAM cap):** Enable **Increased Memory Limit** and **Extended Virtual
+  Addressing** on your own explicit App ID, then re-sign with
+  `ios/resign-ipa.sh --increased-memory` (or build from source with `Anima/AnimaRelease.entitlements`).
+  See [`ios/README.md`](ios/README.md) for step-by-step instructions and verified benchmarks.

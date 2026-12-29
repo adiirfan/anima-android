@@ -26,3 +26,13 @@ app/src/main/jniLibs/arm64-v8a/libmtmd*.so
 # made by tools/sampling-check/compare.py when it runs
 tools/sampling-check/noise.f32
 tools/sampling-check/toy
+
+# iOS builds, signed/unsigned IPAs, and downloaded test tokenizer fixtures
+*.ipa
+*.ipa.sha256
+.DS_Store
+ios/build/
+ios/.build/
+ios/DerivedData/
+ios/AnimaTests/Resources/qwen_tokenizer.json
+ios/AnimaTests/Resources/t5_tokenizer.json

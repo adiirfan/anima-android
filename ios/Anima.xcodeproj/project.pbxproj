@@ -1,0 +1,525 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		05F9F081B4843DF496A0F51C /* SetupView.swift */ = {isa = PBXBuildFile; fileRef = CED9A327B455638405F803E4 /* SetupView.swift */; };
+		0AD2FDFC1B6AF2346CB451C6 /* KleinANEDrawer.swift */ = {isa = PBXBuildFile; fileRef = 71A6CE14BE6AAA16441E4EDB /* KleinANEDrawer.swift */; };
+		12FB38FEDED0332783C91207 /* t5_tokenizer.json */ = {isa = PBXBuildFile; fileRef = 77FC8E6F4B6C5F83E97E58F7 /* t5_tokenizer.json */; };
+		18374D93D247CDEA0E659DB4 /* CreateView.swift */ = {isa = PBXBuildFile; fileRef = 1CC7E85F5668CB41913440AF /* CreateView.swift */; };
+		1889A0B232F9A22D1EB373E9 /* SettingsView.swift */ = {isa = PBXBuildFile; fileRef = 549199EC33C4F3EBEF7DC5B9 /* SettingsView.swift */; };
+		1F36FA459CDDC7326D0C8CEC /* QueueStore.swift */ = {isa = PBXBuildFile; fileRef = 2D71B29860D3270B8FE82993 /* QueueStore.swift */; };
+		21855DDA583437692568EE1E /* ChatController.swift */ = {isa = PBXBuildFile; fileRef = 060CC42ACEA366B826A8E620 /* ChatController.swift */; };
+		22EE7A5D44B7DB79A5114202 /* ModelDownloader.swift */ = {isa = PBXBuildFile; fileRef = CD0B104B775D019B18B00922 /* ModelDownloader.swift */; };
+		2A9FAF6490552B57850C7FB8 /* Theme.swift */ = {isa = PBXBuildFile; fileRef = 4F163CB10F081D9D5BCDD3A5 /* Theme.swift */; };
+		3AA47FDB979124C5AC933A5D /* qwen_tokenizer.json */ = {isa = PBXBuildFile; fileRef = 8C74E60ECE2B3E823383ED85 /* qwen_tokenizer.json */; };
+		4ABECD6D09AFDB30CB83584C /* ForegroundMonitor.swift */ = {isa = PBXBuildFile; fileRef = 246C4A9EC459ADF2901CDF1D /* ForegroundMonitor.swift */; };
+		538405DE1C5D9C2E9D36E694 /* ComputeGate.swift */ = {isa = PBXBuildFile; fileRef = 8CC0E1CAA7498CAA8E4B91BF /* ComputeGate.swift */; };
+		591AA320AE70E33871462D68 /* LoRAsView.swift */ = {isa = PBXBuildFile; fileRef = D4BB58FA3B6942B3FC1156A0 /* LoRAsView.swift */; };
+		68458BFE5306292412E72998 /* AnimaCoreTests.swift */ = {isa = PBXBuildFile; fileRef = 7977781A147925E78A13F642 /* AnimaCoreTests.swift */; };
+		7A0B3CE3DB7CE3E041ADA8BB /* LoRAStore.swift */ = {isa = PBXBuildFile; fileRef = 23E51C339102DE8114B5DD92 /* LoRAStore.swift */; };
+		85724DB4FF616DE9C6B52DFB /* ModelCatalog.swift */ = {isa = PBXBuildFile; fileRef = 797FB690ECE1AC442E391CB7 /* ModelCatalog.swift */; };
+		87069DBF1CB4FC4F05331BF3 /* ChatView.swift */ = {isa = PBXBuildFile; fileRef = 49B0F8075E63B347E2B9E549 /* ChatView.swift */; };
+		8F6F2B35C43E1737C55CB1EE /* QueueView.swift */ = {isa = PBXBuildFile; fileRef = 719F5306F448856982F9770B /* QueueView.swift */; };
+		92C50425FE6D7BCEDB616FB9 /* ChatStore.swift */ = {isa = PBXBuildFile; fileRef = 91C0FC6151EEA352AB740837 /* ChatStore.swift */; };
+		97CDFF161E68A14AC923BBBE /* GalleryStore.swift */ = {isa = PBXBuildFile; fileRef = B82A37C18DE1B882F33FF5F0 /* GalleryStore.swift */; };
+		9E7046325E382F0B9CE9DC8D /* Sampling.swift */ = {isa = PBXBuildFile; fileRef = 635DC24C5960E5C7EA1FC917 /* Sampling.swift */; };
+		A0D7ACC2F187B39C7383B8F8 /* DrawSettings.swift */ = {isa = PBXBuildFile; fileRef = E6585D944D3911F53E69F28D /* DrawSettings.swift */; };
+		AFF6A3DEE4E546A9A23842DE /* UsageMonitorView.swift */ = {isa = PBXBuildFile; fileRef = 29755E3B42D7BB97EFA59AE1 /* UsageMonitorView.swift */; };
+		B1370E042EEDA768EE47C7EE /* AnimaApp.swift */ = {isa = PBXBuildFile; fileRef = EECF90A97769BBF1C642B20E /* AnimaApp.swift */; };
+		B291A697F8A1E79AA1A64D9F /* AnimaMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 78E1DF706A80A1C199E2871D /* AnimaMetal */; };
+		B571D2756A4508F44F08005E /* ChatTools.swift */ = {isa = PBXBuildFile; fileRef = 45DE6B7FDF97818F8542CF15 /* ChatTools.swift */; };
+		B67C0FC82E3E422341E4265F /* tokenizer_golden.json */ = {isa = PBXBuildFile; fileRef = CB53A961896F02860C11A688 /* tokenizer_golden.json */; };
+		BA2523E8CC2E08102E0D19E7 /* PaperComponents.swift */ = {isa = PBXBuildFile; fileRef = F9269B448AD151610AD9EB03 /* PaperComponents.swift */; };
+		BACEEF3E40E9CFEA163C50C0 /* AnimaANEDrawer.swift */ = {isa = PBXBuildFile; fileRef = 5D15B9355112517F45A740EA /* AnimaANEDrawer.swift */; };
+		BE9A7D55D75ABF23B73F1405 /* MetalDrawer.swift */ = {isa = PBXBuildFile; fileRef = BCCC25C57B3F43218C212154 /* MetalDrawer.swift */; };
+		CF16E91F0949B81E7FB54783 /* VideoExporter.swift */ = {isa = PBXBuildFile; fileRef = 0028D3EE27AD4C3740C87FAC /* VideoExporter.swift */; };
+		D6A4BDCF1BF0C3ADB2C4520B /* QueueRunner.swift */ = {isa = PBXBuildFile; fileRef = 54AB4A60D31660826A94E921 /* QueueRunner.swift */; };
+		D88B0991A82FE30D9387BD4B /* Assets.xcassets */ = {isa = PBXBuildFile; fileRef = A0DD29528B739F51096FF7BD /* Assets.xcassets */; };
+		EC6E4B93BCB71D099745A254 /* GalleryView.swift */ = {isa = PBXBuildFile; fileRef = 2B077835249756FE118732E4 /* GalleryView.swift */; };
+		ED06F44FC08795ADF9F1007B /* plus_jakarta_sans.ttf */ = {isa = PBXBuildFile; fileRef = 5A772EACA30CA01BD504EA64 /* plus_jakarta_sans.ttf */; };
+		ED0CAFA8B78A686A4FB894A2 /* JavaRandom.swift */ = {isa = PBXBuildFile; fileRef = 58BB06A5265C1DC31E1F74FE /* JavaRandom.swift */; };
+		EE3ECEAE80600902F297CB18 /* Tokenizers.swift */ = {isa = PBXBuildFile; fileRef = 77AA33E619A9D013924BC5D4 /* Tokenizers.swift */; };
+		F196AC5777F1B37BCA72E42F /* PlusJakartaSans-OFL.txt */ = {isa = PBXBuildFile; fileRef = 63D84E0636E08597F997C1E4 /* PlusJakartaSans-OFL.txt */; };
+		F3481BDD8EE1C669CD7403F0 /* AnimaMetal in Frameworks */ = {isa = PBXBuildFile; productRef = 5E0A169E63337E8F41967350 /* AnimaMetal */; };
+		F3B4DAE148F2562254191439 /* AppRootView.swift */ = {isa = PBXBuildFile; fileRef = E6F81A8F5D399AF09906C504 /* AppRootView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5877A0F4F496435B9C1C34D9 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9016B738B56A1AD978B7C0C6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1FB2E917F257CB462D8F7AD5;
+			remoteInfo = Anima;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0028D3EE27AD4C3740C87FAC /* VideoExporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/VideoExporter.swift; sourceTree = SOURCE_ROOT; };
+		060CC42ACEA366B826A8E620 /* ChatController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/ChatController.swift; sourceTree = SOURCE_ROOT; };
+		1CC7E85F5668CB41913440AF /* CreateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/CreateView.swift; sourceTree = SOURCE_ROOT; };
+		23E51C339102DE8114B5DD92 /* LoRAStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/LoRAStore.swift; sourceTree = SOURCE_ROOT; };
+		246C4A9EC459ADF2901CDF1D /* ForegroundMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/ForegroundMonitor.swift; sourceTree = SOURCE_ROOT; };
+		29755E3B42D7BB97EFA59AE1 /* UsageMonitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/UsageMonitorView.swift; sourceTree = SOURCE_ROOT; };
+		2B077835249756FE118732E4 /* GalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/GalleryView.swift; sourceTree = SOURCE_ROOT; };
+		2D71B29860D3270B8FE82993 /* QueueStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/QueueStore.swift; sourceTree = SOURCE_ROOT; };
+		45DE6B7FDF97818F8542CF15 /* ChatTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/ChatTools.swift; sourceTree = SOURCE_ROOT; };
+		49B0F8075E63B347E2B9E549 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/ChatView.swift; sourceTree = SOURCE_ROOT; };
+		4F163CB10F081D9D5BCDD3A5 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/Theme.swift; sourceTree = SOURCE_ROOT; };
+		549199EC33C4F3EBEF7DC5B9 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/SettingsView.swift; sourceTree = SOURCE_ROOT; };
+		54AB4A60D31660826A94E921 /* QueueRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/QueueRunner.swift; sourceTree = SOURCE_ROOT; };
+		58BB06A5265C1DC31E1F74FE /* JavaRandom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/JavaRandom.swift; sourceTree = SOURCE_ROOT; };
+		5A772EACA30CA01BD504EA64 /* plus_jakarta_sans.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Anima/Resources/plus_jakarta_sans.ttf; sourceTree = SOURCE_ROOT; };
+		5D15B9355112517F45A740EA /* AnimaANEDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/AnimaANEDrawer.swift; sourceTree = SOURCE_ROOT; };
+		5E2E229A51AAD0A96BBA7DA8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Anima/Info.plist; sourceTree = SOURCE_ROOT; };
+		609B238F008185BA75707D33 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = AnimaTests/Info.plist; sourceTree = SOURCE_ROOT; };
+		635DC24C5960E5C7EA1FC917 /* Sampling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/Sampling.swift; sourceTree = SOURCE_ROOT; };
+		63D84E0636E08597F997C1E4 /* PlusJakartaSans-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Anima/Resources/PlusJakartaSans-OFL.txt"; sourceTree = SOURCE_ROOT; };
+		719F5306F448856982F9770B /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/QueueView.swift; sourceTree = SOURCE_ROOT; };
+		71A6CE14BE6AAA16441E4EDB /* KleinANEDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/KleinANEDrawer.swift; sourceTree = SOURCE_ROOT; };
+		77AA33E619A9D013924BC5D4 /* Tokenizers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/Tokenizers.swift; sourceTree = SOURCE_ROOT; };
+		77FC8E6F4B6C5F83E97E58F7 /* t5_tokenizer.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = AnimaTests/Resources/t5_tokenizer.json; sourceTree = SOURCE_ROOT; };
+		7977781A147925E78A13F642 /* AnimaCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnimaTests/AnimaCoreTests.swift; sourceTree = SOURCE_ROOT; };
+		797FB690ECE1AC442E391CB7 /* ModelCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/ModelCatalog.swift; sourceTree = SOURCE_ROOT; };
+		8C74E60ECE2B3E823383ED85 /* qwen_tokenizer.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = AnimaTests/Resources/qwen_tokenizer.json; sourceTree = SOURCE_ROOT; };
+		8CC0E1CAA7498CAA8E4B91BF /* ComputeGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/ComputeGate.swift; sourceTree = SOURCE_ROOT; };
+		91C0FC6151EEA352AB740837 /* ChatStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/ChatStore.swift; sourceTree = SOURCE_ROOT; };
+		A0DD29528B739F51096FF7BD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Anima/Resources/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		AFD7481879769A248CC4EBC7 /* AnimaRelease.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Anima/AnimaRelease.entitlements; sourceTree = SOURCE_ROOT; };
+		B08DBE2CFF725E3FD85CAE6E /* Anima.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Anima/Anima.entitlements; sourceTree = SOURCE_ROOT; };
+		B3EBD6917F9DCCA9BD4E63D6 /* AnimaTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AnimaTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B82A37C18DE1B882F33FF5F0 /* GalleryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/GalleryStore.swift; sourceTree = SOURCE_ROOT; };
+		BCCC25C57B3F43218C212154 /* MetalDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/MetalDrawer.swift; sourceTree = SOURCE_ROOT; };
+		CB53A961896F02860C11A688 /* tokenizer_golden.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = AnimaTests/Resources/tokenizer_golden.json; sourceTree = SOURCE_ROOT; };
+		CD0B104B775D019B18B00922 /* ModelDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/ModelDownloader.swift; sourceTree = SOURCE_ROOT; };
+		CED9A327B455638405F803E4 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/SetupView.swift; sourceTree = SOURCE_ROOT; };
+		D4BB58FA3B6942B3FC1156A0 /* LoRAsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/LoRAsView.swift; sourceTree = SOURCE_ROOT; };
+		DD017D6BDD59451701B31261 /* Anima.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Anima.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E6585D944D3911F53E69F28D /* DrawSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/Core/DrawSettings.swift; sourceTree = SOURCE_ROOT; };
+		E6F81A8F5D399AF09906C504 /* AppRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/AppRootView.swift; sourceTree = SOURCE_ROOT; };
+		EECF90A97769BBF1C642B20E /* AnimaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/AnimaApp.swift; sourceTree = SOURCE_ROOT; };
+		F9269B448AD151610AD9EB03 /* PaperComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Anima/UI/PaperComponents.swift; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0BF23C29C2E88F55BADEAD7E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F3481BDD8EE1C669CD7403F0 /* AnimaMetal in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		596EDC8E8027720FC5D01114 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B291A697F8A1E79AA1A64D9F /* AnimaMetal in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		3F61E9E9A97EAD9A157515EF = {
+			isa = PBXGroup;
+			children = (
+				C8299A908826C356CFF74F23 /* Anima */,
+				93D3742138DB31FEE447F712 /* AnimaTests */,
+				82D565BFC7CC37E302709B68 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C8299A908826C356CFF74F23 /* Anima */ = {
+			isa = PBXGroup;
+			children = (
+				EECF90A97769BBF1C642B20E,
+				5D15B9355112517F45A740EA,
+				060CC42ACEA366B826A8E620,
+				91C0FC6151EEA352AB740837,
+				45DE6B7FDF97818F8542CF15,
+				8CC0E1CAA7498CAA8E4B91BF,
+				E6585D944D3911F53E69F28D,
+				246C4A9EC459ADF2901CDF1D,
+				B82A37C18DE1B882F33FF5F0,
+				58BB06A5265C1DC31E1F74FE,
+				71A6CE14BE6AAA16441E4EDB,
+				23E51C339102DE8114B5DD92,
+				BCCC25C57B3F43218C212154,
+				797FB690ECE1AC442E391CB7,
+				CD0B104B775D019B18B00922,
+				54AB4A60D31660826A94E921,
+				2D71B29860D3270B8FE82993,
+				635DC24C5960E5C7EA1FC917,
+				77AA33E619A9D013924BC5D4,
+				0028D3EE27AD4C3740C87FAC,
+				E6F81A8F5D399AF09906C504,
+				49B0F8075E63B347E2B9E549,
+				1CC7E85F5668CB41913440AF,
+				2B077835249756FE118732E4,
+				D4BB58FA3B6942B3FC1156A0,
+				F9269B448AD151610AD9EB03,
+				719F5306F448856982F9770B,
+				549199EC33C4F3EBEF7DC5B9,
+				CED9A327B455638405F803E4,
+				4F163CB10F081D9D5BCDD3A5,
+				29755E3B42D7BB97EFA59AE1,
+				A0DD29528B739F51096FF7BD,
+				5A772EACA30CA01BD504EA64,
+				63D84E0636E08597F997C1E4,
+				5E2E229A51AAD0A96BBA7DA8,
+				B08DBE2CFF725E3FD85CAE6E,
+				AFD7481879769A248CC4EBC7,
+			);
+			name = Anima;
+			sourceTree = "<group>";
+		};
+		93D3742138DB31FEE447F712 /* AnimaTests */ = {
+			isa = PBXGroup;
+			children = (
+				7977781A147925E78A13F642,
+				8C74E60ECE2B3E823383ED85,
+				77FC8E6F4B6C5F83E97E58F7,
+				CB53A961896F02860C11A688,
+				609B238F008185BA75707D33,
+			);
+			name = AnimaTests;
+			sourceTree = "<group>";
+		};
+		82D565BFC7CC37E302709B68 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				DD017D6BDD59451701B31261 /* Anima.app */,
+				B3EBD6917F9DCCA9BD4E63D6 /* AnimaTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1FB2E917F257CB462D8F7AD5 /* Anima */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BDA7073F9342A12E06F2C356 /* Build configuration list for PBXNativeTarget "Anima" */;
+			buildPhases = (
+				21B656BF031D93750686D2F3 /* Sources */,
+				0BF23C29C2E88F55BADEAD7E /* Frameworks */,
+				0FE4E2B88B3C082392E8AA32 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = Anima;
+			packageProductDependencies = (
+				5E0A169E63337E8F41967350 /* AnimaMetal */,
+			);
+			productName = Anima;
+			productReference = DD017D6BDD59451701B31261 /* Anima.app */;
+			productType = "com.apple.product-type.application";
+		};
+		453AE52F90B0052EE1AD6306 /* AnimaTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 392E9ECFEC14D96AA306F54A /* Build configuration list for PBXNativeTarget "AnimaTests" */;
+			buildPhases = (
+				3E05665E819A2B1BEBC0D840 /* Sources */,
+				596EDC8E8027720FC5D01114 /* Frameworks */,
+				098C95523524A51793A258B9 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				9921D01269136666BB18F267 /* PBXTargetDependency */,
+			);
+			name = AnimaTests;
+			packageProductDependencies = (
+				78E1DF706A80A1C199E2871D /* AnimaMetal */,
+			);
+			productName = AnimaTests;
+			productReference = B3EBD6917F9DCCA9BD4E63D6 /* AnimaTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9016B738B56A1AD978B7C0C6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					453AE52F90B0052EE1AD6306 = {
+						TestTargetID = 1FB2E917F257CB462D8F7AD5;
+					};
+				};
+			};
+			buildConfigurationList = 0EC6D27BBCBAB831C9BDF83C;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = 3F61E9E9A97EAD9A157515EF;
+			packageReferences = (
+				73A50CC3A3F561B60F62BD8B /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = 82D565BFC7CC37E302709B68 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1FB2E917F257CB462D8F7AD5 /* Anima */,
+				453AE52F90B0052EE1AD6306 /* AnimaTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0FE4E2B88B3C082392E8AA32 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D88B0991A82FE30D9387BD4B,
+				ED06F44FC08795ADF9F1007B,
+				F196AC5777F1B37BCA72E42F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		098C95523524A51793A258B9 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3AA47FDB979124C5AC933A5D,
+				12FB38FEDED0332783C91207,
+				B67C0FC82E3E422341E4265F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		21B656BF031D93750686D2F3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1370E042EEDA768EE47C7EE,
+				BACEEF3E40E9CFEA163C50C0,
+				21855DDA583437692568EE1E,
+				92C50425FE6D7BCEDB616FB9,
+				B571D2756A4508F44F08005E,
+				538405DE1C5D9C2E9D36E694,
+				A0D7ACC2F187B39C7383B8F8,
+				4ABECD6D09AFDB30CB83584C,
+				97CDFF161E68A14AC923BBBE,
+				ED0CAFA8B78A686A4FB894A2,
+				0AD2FDFC1B6AF2346CB451C6,
+				7A0B3CE3DB7CE3E041ADA8BB,
+				BE9A7D55D75ABF23B73F1405,
+				85724DB4FF616DE9C6B52DFB,
+				22EE7A5D44B7DB79A5114202,
+				D6A4BDCF1BF0C3ADB2C4520B,
+				1F36FA459CDDC7326D0C8CEC,
+				9E7046325E382F0B9CE9DC8D,
+				EE3ECEAE80600902F297CB18,
+				CF16E91F0949B81E7FB54783,
+				F3B4DAE148F2562254191439,
+				87069DBF1CB4FC4F05331BF3,
+				18374D93D247CDEA0E659DB4,
+				EC6E4B93BCB71D099745A254,
+				591AA320AE70E33871462D68,
+				BA2523E8CC2E08102E0D19E7,
+				8F6F2B35C43E1737C55CB1EE,
+				1889A0B232F9A22D1EB373E9,
+				05F9F081B4843DF496A0F51C,
+				2A9FAF6490552B57850C7FB8,
+				AFF6A3DEE4E546A9A23842DE,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3E05665E819A2B1BEBC0D840 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				68458BFE5306292412E72998,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		9921D01269136666BB18F267 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1FB2E917F257CB462D8F7AD5 /* Anima */;
+			targetProxy = 5877A0F4F496435B9C1C34D9 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		AA08B18D03ED8660D0C2E496 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				ARCHS = arm64;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+			};
+			name = Debug;
+		};
+		26D5F9611674529751F19218 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				ARCHS = arm64;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		E96213740F922406B6A5A9CC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Anima/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 1.0.0;
+				OTHER_LDFLAGS = ("-lc++", "-ObjC");
+				PRODUCT_BUNDLE_IDENTIFIER = app.anima.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				CODE_SIGN_ENTITLEMENTS = Anima/Anima.entitlements;
+			};
+			name = Debug;
+		};
+		E297B1DE2ADA6D9A5F0D9A48 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Anima/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+				MARKETING_VERSION = 1.0.0;
+				OTHER_LDFLAGS = ("-lc++", "-ObjC");
+				PRODUCT_BUNDLE_IDENTIFIER = app.anima.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				CODE_SIGN_ENTITLEMENTS = Anima/AnimaRelease.entitlements;
+			};
+			name = Release;
+		};
+		EC8E02DBBB1BD1F91410B322 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AnimaTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks");
+				PRODUCT_BUNDLE_IDENTIFIER = app.anima.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Anima.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Anima";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+			};
+			name = Debug;
+		};
+		1BEBD8FE7CB1F4292713A23A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = AnimaTests/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks");
+				PRODUCT_BUNDLE_IDENTIFIER = app.anima.ios.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Anima.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Anima";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0EC6D27BBCBAB831C9BDF83C /* Build configuration list for PBXProject "Anima" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA08B18D03ED8660D0C2E496 /* Debug */,
+				26D5F9611674529751F19218 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BDA7073F9342A12E06F2C356 /* Build configuration list for PBXNativeTarget "Anima" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E96213740F922406B6A5A9CC /* Debug */,
+				E297B1DE2ADA6D9A5F0D9A48 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		392E9ECFEC14D96AA306F54A /* Build configuration list for PBXNativeTarget "AnimaTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EC8E02DBBB1BD1F91410B322 /* Debug */,
+				1BEBD8FE7CB1F4292713A23A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		73A50CC3A3F561B60F62BD8B /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		5E0A169E63337E8F41967350 /* AnimaMetal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 73A50CC3A3F561B60F62BD8B /* XCLocalSwiftPackageReference "." */;
+			productName = AnimaMetal;
+		};
+		78E1DF706A80A1C199E2871D /* AnimaMetal */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 73A50CC3A3F561B60F62BD8B /* XCLocalSwiftPackageReference "." */;
+			productName = AnimaMetal;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = 9016B738B56A1AD978B7C0C6 /* Project object */;
+}

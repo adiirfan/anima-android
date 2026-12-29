@@ -1,0 +1,5 @@
+module AnimaMetalC {
+    header "mtl_api.h"
+    header "mtl_lora.h"
+    export *
+}

@@ -1,0 +1,4 @@
+module AnimaReadersC {
+    header "mtl_readers.h"
+    export *
+}
